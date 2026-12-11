@@ -74,6 +74,14 @@ void SdlDisplay::destroyWindow(Window& win) {
     win.pendingClose = false;
 }
 
+// Whether any board's window is up. closeWindow() erases what it destroys, but a Window whose
+// SDL_CreateWindowAndRenderer failed can sit in the map with no window, so ask the handles.
+bool SdlDisplay::hasWindow() const {
+    for (const auto& [owner, win] : windows_)
+        if (win.window) return true;
+    return false;
+}
+
 // Tear down only the windows the operator clicked shut at a stopped prompt (host/display.h).
 // A machine with two video boards keeps the other picture up. The slot stays, marked, so the
 // window stays shut while the machine is stopped: a terminal repaints at the prompt, and when

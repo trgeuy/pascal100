@@ -970,6 +970,14 @@ static const std::vector<CommandDef> kCommands = {
      "read is dropped, with any TYPE that waited behind it, and the count is shown.\n"
      "\n"
      "  NOPASTE"},
+    // Low in the table on purpose: DISASM keeps DIS, DISCONNECT keeps DISC, and DISPLAY
+    // starts at DISP.
+    {"DISPLAY", true, nullptr, "DISPLAY CLOSE",  // DISP (DISASM has DIS)
+     "Close every video window now. A board that draws again opens a fresh one, so\n"
+     "this never stops or changes the guest. Clicking a window's close box does the\n"
+     "same for that one window. Picture settings are SET DISPLAY, not this.\n"
+     "\n"
+     "  DISPLAY CLOSE"},
     {"HELP", true, nullptr, "HELP [<command>]",  // HE (HISTORY has H)
      "Bare HELP lists the commands and nothing else -- the whole set on a few\n"
      "lines, which is what you want when you are hunting for the name. HELP with a\n"

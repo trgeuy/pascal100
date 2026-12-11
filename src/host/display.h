@@ -322,6 +322,13 @@ public:
     // the screen, answers true.
     virtual bool isWindowed() const { return false; }
 
+    // IS A WINDOW ON THE SCREEN RIGHT NOW? Not the same question as isWindowed(): that one
+    // asks whether this host CAN open a window, this one whether a board has drawn one that
+    // is still up. The --mcp server asks it to decide whether it must wake between requests
+    // to service the window (mcp/server.cpp) -- a session with no window open sleeps on its
+    // request queue as it always did. The base, and NullDisplay, never have one.
+    virtual bool hasWindow() const { return false; }
+
     // WHAT MACHINE THIS WINDOW BELONGS TO. A windowed host puts it in the title bar; a
     // headless one drops it on the floor.
     //

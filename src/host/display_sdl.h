@@ -68,6 +68,7 @@ public:
         return q;
     }
 
+    bool hasWindow() const override;  // a board's window is up (the --mcp idle tick asks)
     void closeWindow() override;      // close only the windows the operator clicked shut
     void closeAllWindows() override;  // close every window (CONFIG LOAD replaces the machine)
 

@@ -12,6 +12,7 @@
 #include "host/agent_tap.h"
 #include "host/diskfaults.h"
 #include "host/console.h"
+#include "host/display.h"
 #include "host/endpoint.h"
 #include "host/filter.h"
 #include "host/mirror_stream.h"
@@ -1342,6 +1343,34 @@ constexpr size_t kMaxHeldOutput = 1 << 20;
 // served between two slices may have replaced the machine (CONFIG LOAD) or its console.
 //
 // Ends by setting `nextSlice`: the wall time the worker waits for before the next slice.
+// THE VIDEO WINDOW'S HOST TURN UNDER --mcp. The monitor drains the window's events once a RUN
+// slice and on every idle tick of its prompt (cli/monitor.cpp); this server had neither, so a
+// window a board opened was never serviced at all. The compositor's liveness ping went
+// unanswered (the window "is not responding") and its close box was queued and never read, so
+// the window stayed on the screen for the life of the process -- which, for an MCP server, is
+// the life of the client's whole session, long after the work in it was done.
+//
+// Under --mcp the display is never told the guest runs (the client owns run control, and there
+// is no prompt to hand the keyboard back to), so a close box always flags its window, and the
+// window is torn down here, at once, running or not. A guest that draws again simply reopens
+// it, as at the monitor prompt. Main thread only, like every SDL call: this is the loop that
+// runs the machine, never the reader thread.
+void serviceWindows() {
+    Display* d = Monitor::display();
+    if (!d || !d->isWindowed()) return;
+    d->pollEvents();
+    if (d->takeQuitRequest()) d->closeWindow();
+}
+
+// How often an idle server wakes to service an open window: often enough that the compositor
+// never calls it hung and a close box answers at once, rare enough to cost nothing.
+constexpr auto kWindowTick = std::chrono::milliseconds(50);
+
+bool windowOpen() {
+    Display* d = Monitor::display();
+    return d && d->hasWindow();
+}
+
 void freeRunSlice(Machine& m, McpSession& sess) {
     using clk = std::chrono::steady_clock;
     FreeRun& f = sess.free;
@@ -1369,6 +1398,7 @@ void freeRunSlice(Machine& m, McpSession& sess) {
 
     RunResult r = m.debug.run(kSliceSteps, false);  // keep a pending stop -- see `run`
     m.pump();
+    serviceWindows();
     f.steps += r.steps;
     f.tStates += r.tStates;
     f.sinceBase += r.tStates;
@@ -2065,6 +2095,7 @@ Json callTool(Machine& m, McpSession& sess, const std::string& name, const Json&
             // keeping it here cannot resurrect an old one.
             RunResult r = m.debug.run(kSliceSteps, false);
             m.pump();
+            serviceWindows();
             steps += r.steps;
             tStates += r.tStates;
             publishStatus(steps);  // #490: this slice's boundary, for `status` to read
@@ -3130,6 +3161,15 @@ int runMcp(Machine& m, std::istream& in, std::ostream& out, const std::string& m
                     lk.unlock();
                     if (!sess.mirror.empty()) m.pump();
                     if (sess.toolLog) sess.toolLog->pump();
+                    serviceWindows();
+                    continue;
+                }
+            } else if (windowOpen()) {
+                // A WINDOW IS UP AND NOTHING RUNS: wake on a short tick to service it
+                // (serviceWindows, above), or it hangs on the screen until the process ends.
+                if (!cv.wait_for(lk, kWindowTick, ready)) {
+                    lk.unlock();
+                    serviceWindows();
                     continue;
                 }
             } else {

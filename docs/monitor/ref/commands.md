@@ -1038,6 +1038,20 @@ DISC if1:b
 ```
 
 
+### DISPLAY — `DISP[LAY]`
+
+```
+DISPLAY CLOSE
+```
+Close every video window now. A board that draws again opens a fresh one, so
+this never stops or changes the guest. Clicking a window's close box does the
+same for that one window. Picture settings are SET DISPLAY, not this.
+
+```
+DISPLAY CLOSE
+```
+
+
 ### DO — `DO`
 
 ```
