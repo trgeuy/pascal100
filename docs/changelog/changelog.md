@@ -10,6 +10,24 @@ register, the bit or the command that was wrong.
 
 ---
 
+## Unreleased
+
+**Fixed: an SS-1 timer interrupt that went away before the acknowledge read vector FFh.** In
+edge mode, a request must stay high until the CPU acknowledges it. Flat out, the 8253 counts
+host time, so the timer OUT can fall after the CPU saw pin 73. The SS-1 then left the INTA cycle
+unanswered: the bus read FFh, an 8086 took INT FFh, and pin 73 stayed up, so the CPU took the
+same interrupt again. A DOS port crashed at random, about one boot in six on the CPU 286,
+through an INT FFh vector of 0000:0000. Now the SS-1 answers with the slave's default IR7, as a
+real 8259A does, and sets no in-service bit. Pin 73 then drops.
+
+**Fixed: an 8253 in mode 2 on the SS-1 interrupted only once in edge mode.** The OUT of a mode 2
+rate generator is low for one 2 MHz tick a period. The SS-1 saw an edge only when one of its
+samples of OUT read low, and that almost never occurred. So a 36 Hz tick gave one interrupt and
+then none. Now the SS-1 gets the rising edges from the counter's schedule, and mode 2 interrupts
+each period, as mode 3 does.
+
+---
+
 ## 0.5.0
 
 **0.5.0 adds `FAULT`, which makes a sector of a disk bad to test the retry code of a guest. It
