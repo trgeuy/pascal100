@@ -442,6 +442,53 @@ void test_cadzilla() {
         }
     }
 
+    SECTION("cadzilla -- an 80286 OUT DX,AX to BASE+2 is one 16-bit cycle (CPU 286)");
+    {
+        // The board's own target. The CPU 286 takes the same word-I/O path as the CPU 86/87
+        // (x86_impl.h, wide), so the same program gives the same register. The memory is
+        // the CPU 286 tests' layout: 2M at 0 and 64K at FF0000, and the program at both
+        // reset addresses, FFFF0 and FFFFF0, so it runs whichever one the card starts at.
+        for (bool wide : {true, false}) {
+            Machine m;
+            std::string err;
+            m.bus.setVerify(true);
+            auto* mem = dynamic_cast<MemoryBoard*>(m.add("memory", "mem0", err));
+            setProperty(*mem, "ext", "true", err);
+            setProperty(*mem, "fill", "zero", err);
+            setProperty(*mem, "sixteen_bit", "true", err);
+            Region r;
+            r.kind = RegionKind::Ram;
+            r.at   = 0;
+            r.size = 0x200000;
+            CHECK(mem->addRegion(r, err), ("mem0 2M: " + err).c_str());
+            Region top;
+            top.kind = RegionKind::Ram;
+            top.at   = 0xFF0000;
+            top.size = 0x10000;
+            CHECK(mem->addRegion(top, err), ("mem0 page FF: " + err).c_str());
+            CHECK(m.add("cpu286", "cpu", err) != nullptr, ("cpu286: " + err).c_str());
+            auto* cad = dynamic_cast<CadzillaBoard*>(m.add("cadzilla", "cad0", err));
+            if (wide) setProperty(*cad, "host_bus", "16", err);
+            m.power();
+            int words = 0;
+            int h = m.bus.observe([&words](const BusCycle& c) {
+                if (c.type == Cycle::IoWrite && c.xtrq && c.addr == 0x72) ++words;
+            });
+            // MOV DX,0070  MOV AL,84  OUT DX,AL  MOV DL,72  MOV AX,1234  OUT DX,AX  HLT
+            const uint8_t code[] = {0xBA, 0x70, 0x00, 0xB0, 0x84, 0xEE, 0xB2, 0x72,
+                                    0xB8, 0x34, 0x12, 0xEF, 0xF4};
+            for (uint32_t at : {0xFFFF0u, 0xFFFFF0u})
+                for (uint8_t b : code) m.bus.memWriteX(at++, b);
+            RunResult rr = m.debug.run(100);
+            m.bus.unobserve(h);
+            CHECK(rr.why == StopReason::Halted && words == 1, "it halts, after ONE 16-bit OUT");
+            if (wide)
+                CHECK(cad->acrtc().reg(0x84) == 0x1234, "host_bus=16: HDR is 1234, AL at +2");
+            else
+                CHECK(cad->acrtc().reg(0x84) == 0x3400, "host_bus=8: the ACRTC took AL only");
+        }
+    }
+
     SECTION("cadzilla -- the MODE register (BASE+1): write-only glue, decoded into live status");
     {
         Rig g;
