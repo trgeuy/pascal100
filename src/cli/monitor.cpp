@@ -3649,8 +3649,9 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
     if (cmd == "DISPLAY") {
         // Close every video window, NOW -- the way to clear the screen of a window from a
         // front end that is not going away, such as an --mcp server, whose process outlives
-        // the work for the whole of its client's session. Nothing about the guest changes: a
-        // board that draws again opens a fresh window on its next frame (host/display.h).
+        // the work for the whole of its client's session. Nothing about the guest changes.
+        // The windows stay shut, even if their boards draw, until the next run: RUN here, or
+        // run, start or step under --mcp (host/display.h, closeUntilRun).
         if (!need(2, "DISPLAY CLOSE")) return true;
         if (!is(a[1], "CLOSE")) {
             out << "DISPLAY " << upper(a[1]) << ": DISPLAY CLOSE is the only form. "
@@ -3659,8 +3660,8 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
             return true;
         }
         const bool any = g_display && g_display->hasWindow();
-        if (g_display) g_display->closeAllWindows();
-        out << (any ? "video windows closed.\n" : "no video window is open.\n");
+        if (g_display) g_display->closeUntilRun();
+        out << (any ? "video windows closed until the next run.\n" : "no video window is open.\n");
         return true;
     }
 

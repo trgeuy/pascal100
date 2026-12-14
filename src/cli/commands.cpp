@@ -973,9 +973,11 @@ static const std::vector<CommandDef> kCommands = {
     // Low in the table on purpose: DISASM keeps DIS, DISCONNECT keeps DISC, and DISPLAY
     // starts at DISP.
     {"DISPLAY", true, nullptr, "DISPLAY CLOSE",  // DISP (DISASM has DIS)
-     "Close every video window now. A board that draws again opens a fresh one, so\n"
-     "this never stops or changes the guest. Clicking a window's close box does the\n"
-     "same for that one window. Picture settings are SET DISPLAY, not this.\n"
+     "Close every video window now. The guest does not stop or change. The windows\n"
+     "stay shut until the guest runs again (RUN, or run, start or step under --mcp),\n"
+     "even if a board draws. While the guest is stopped, and always under --mcp, a\n"
+     "window's close box does the same for that one window. Picture settings are\n"
+     "SET DISPLAY, not this.\n"
      "\n"
      "  DISPLAY CLOSE"},
     {"HELP", true, nullptr, "HELP [<command>]",  // HE (HISTORY has H)
