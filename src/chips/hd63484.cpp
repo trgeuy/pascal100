@@ -1722,9 +1722,12 @@ void Hd63484::deserialize(StateReader& r) {
     xferSy_ = r.boolean() ? -1 : 1;
     stopX_  = (int16_t)r.u16();
     stopY_  = (int16_t)r.u16();
+    // Every word serialize() wrote: PAINT's seed handout can owe more than RPTN's 65535
+    // (three words a seed, for as long as the host does not read). The bound is the data
+    // left, so a damaged count fails the read (r.ok()) instead of looping.
     uint32_t nr = r.u32();
     rpending_.clear();
-    for (uint32_t i = 0; i < nr && i < 65536; ++i) rpending_.push_back(r.u16());
+    for (uint32_t i = 0; i < nr && r.remaining() >= 2; ++i) rpending_.push_back(r.u16());
     now_       = r.u64();
     busy_      = r.boolean();
     busyUntil_ = r.u64();

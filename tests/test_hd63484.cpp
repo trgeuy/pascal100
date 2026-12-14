@@ -21,7 +21,8 @@ namespace {
 // A chip with 4K words of frame memory: small enough that a test can reason about an
 // address, big enough for a 64-pixel-wide 4 bpp screen a few rasters tall.
 struct Rig {
-    Hd63484 c{4096};
+    Hd63484 c;
+    explicit Rig(size_t words = 4096) : c{words} {}
 
     // ---- the host's view: RS=0 is AR (write) / SR (read), RS=1 is data ----
     void    ar(uint8_t a) { c.write(false, a); }
@@ -1496,6 +1497,53 @@ void test_hd63484() {
         CHECK(g.c.takeDirty(), "DCR is");
         g.cmd(0x0801, {0x1234});
         CHECK(!g.c.takeDirty(), "a drawing parameter alone is not");
+    }
+
+    SECTION("HD63484 -- a snapshot keeps every read-FIFO word that a PAINT owes, past 65536");
+    {
+        // Dots in 5 at every other pixel of every other raster, in a box of 5: each gap
+        // between two dots is a span of its own, so PAINT finds a seed at almost every gap
+        // and hands most of them to the host. 500 dot rasters owe 173,910 words.
+        // Before, deserialize read at most 65536 of them, and the rest of the board's
+        // section loaded out of position.
+        Rig g{1u << 15};                          // 32K words: 2048 rasters of this screen
+        g.screen4bpp();
+        g.cmd(0x0801, {0x5555});
+        g.cmd(0x8000, {0, (uint16_t)-1001});
+        g.cmd(0x9000, {62, 0});                   // ARCT: the box (0,-1001)-(62,0)
+        g.cmd(0x0800, {0x0000});                  // CL0 = 0, CL1 = 5
+        g.cmd(0x1800, {2, 0x5555, 0x0000});       // row 0: a dot every other pixel; row 1: none
+        g.cmd(0x0807, {0x10F0});                  // PEX = 15, PEY = 1
+        g.cmd(0x0805, {0x0000});
+        g.cmd(0x8000, {1, (uint16_t)-1000});
+        g.cmd(0xC000, {60, 998});                // AFRCT, COL 00: the dots
+        g.cmd(0x0803, {0x5555});                  // EDG = 5
+        g.cmd(0x0800, {0xFFFF});
+        g.cmd(0x0801, {0xFFFF});
+        g.cmd(0x8000, {1, (uint16_t)-999});      // a raster with no dots
+        CHECK(g.nib(1, -999) == 0 && g.nib(1, -1000) == 5 && g.nib(2, -1000) == 0,
+              "the dot rasters alternate with empty ones");
+        g.cmd(0xC800);                            // PAINT, E = 0
+        CHECK((g.sr() & 0x24) == 0x04, "PAINT waits on the host, the read FIFO full");
+
+        StateWriter w;
+        g.c.serialize(w);
+        Rig         h{1u << 15};
+        StateReader r(w.data());
+        h.c.deserialize(r);
+        CHECK(r.ok() && r.remaining() == 0, "the restore reads the whole section, and no more");
+        StateWriter w2;
+        h.c.serialize(w2);
+        CHECK(w2.data() == w.data(), "the restored chip saves the same bytes");
+
+        size_t words = 0;
+        for (int guard = 0; guard < 1000000 && (h.sr() & 0x24) != 0x20; ++guard)
+            if (h.sr() & 0x04) {
+                h.readWord();
+                ++words;
+            }
+        CHECK(words > 65536 && words % 3 == 0 && (h.sr() & 0x24) == 0x20,
+              "the restored chip hands out every seed, more than 65536 words, then CED");
     }
 
     SECTION("HD63484 -- a snapshot carries the registers, the drawing state and the frame memory");
