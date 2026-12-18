@@ -353,6 +353,12 @@ static bool parseNum(const std::string& in, uint32_t& out, int base, std::string
         err = "negative: '" + in + "'";
         return false;
     }
+    // Past 32 bits the cast below would keep only the low bits: `EX 100000000` examined 0000,
+    // past every check a caller makes. Refused here, once.
+    if (v > 0xFFFFFFFFLL) {
+        err = "too large: '" + in + "'";
+        return false;
+    }
     out = (uint32_t)v;
     return true;
 }
@@ -472,6 +478,14 @@ static const char* addrLimit() {
     return "address is 24 bits: 000000-FFFFFF";
 }
 
+// The same refusal for a PROCESSOR address, by the core's PC mask: 16 bits, 20 on the 8088
+// and the 8086, 24 on the 80286.
+static const char* pcLimit(uint32_t mask) {
+    return mask > 0xFFFFF  ? addrLimit()
+           : mask > 0xFFFF ? "address is 20 bits: 00000-FFFFF"
+                           : "address is 16 bits: 0000-FFFF";
+}
+
 // Greedy word-wrap on spaces, for the last (prose) column of a table. A word longer than
 // `width` is emitted whole rather than chopped, so an over-long token overhangs instead of
 // being split mid-word. Always returns at least one line (empty input -> one empty line),
@@ -543,6 +557,28 @@ bool Monitor::addrSym(const std::string& t, uint32_t& out, std::ostream& err) {
     return addr(t, out, err);
 }
 
+bool Monitor::addrBus(const std::string& t, uint32_t& out, std::ostream& err) {
+    if (!addrSym(t, out, err)) return false;
+    if (out > m_.bus.addrMask()) {
+        err << addrLimit() << "\n";
+        failed_ = true;
+        return false;
+    }
+    return true;
+}
+
+// A byte that does not fit is an error, never cut to its low 8 bits: `FILL 0-F 1FF` that
+// filled with FF would be a typo the machine quietly acted on.
+bool Monitor::byteVal(const std::string& t, uint32_t& out, std::ostream& err) {
+    if (!addr(t, out, err)) return false;
+    if (out > 0xFF) {
+        err << "byte is 8 bits: 00-FF (" << t << ")\n";
+        failed_ = true;
+        return false;
+    }
+    return true;
+}
+
 // Something only the operator sees: a count, a width, a depth. DECIMAL.
 bool Monitor::count(const std::string& t, uint32_t& out, std::ostream& err) {
     std::string e;
@@ -569,7 +605,9 @@ bool Monitor::range(const std::string& t, uint32_t& lo, uint32_t& hi, std::ostre
         // LO is an address (a symbol resolves it); LEN is a length and stays on addr().
         if (!addrSym(t.substr(0, sl), lo, err) || !addr(t.substr(sl + 1), len, err)) return false;
         if (len == 0) len = 1;
-        hi = lo + len - 1;
+        // In 64 bits, so a huge LEN cannot wrap round to a small HI before the check below.
+        const uint64_t end = (uint64_t)lo + len - 1;
+        hi = end > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)end;
     } else {
         if (!addrSym(t, lo, err)) return false;
         hi = lo;
@@ -2262,6 +2300,7 @@ void Monitor::runMachine(std::ostream& out, bool stepOver) {
         } else if (idleSince == clk::time_point{}) {
             idleSince = clk::now();         // the first quiet slice. Now we watch.
         } else if (clk::now() - idleSince >= kIdleWarmup) {
+            ++idleNaps_;
             std::this_thread::sleep_for(kIdleNap);
             continue;
         }
@@ -4717,18 +4756,32 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
             if (!need(3, "WHO IO <port>")) return true;
             uint32_t p;
             if (!addr(a[2], p, out)) return true;
+            if (p > 0xFFFF) {  // 16 bits: some cards decode A8-A15 too (fmtPort)
+                out << "port is 16 bits: 0000-FFFF\n";
+                failed_ = true;
+                return true;
+            }
             // A port has two sides: IN and OUT decode independently, and a board may
             // claim one without the other (a status port that only reads, a strobe
             // that only writes). Probe both so WHO tells the whole truth.
             for (Cycle t : {Cycle::IoRead, Cycle::IoWrite}) {
                 cyc = BusCycle{};
                 cyc.type = t;
-                cyc.addr = (uint16_t)(p & 0xFF);
+                cyc.addr = (uint16_t)p;
                 auto who = m_.bus.respondersTo(cyc);
-                std::snprintf(buf, sizeof buf, "port %s %s", fmtByte((uint8_t)(p & 0xFF)).c_str(),
+                std::snprintf(buf, sizeof buf, "port %s %s", fmtPort(p).c_str(),
                               t == Cycle::IoRead ? "IN: " : "OUT:");
                 out << buf;
-                if (who.empty())
+                // A processor card's own ports are not bus decodes, so respondersTo() cannot
+                // name the card: only the card's own processor reaches them.
+                bool own = false;
+                for (const auto& b : m_.boards()) {
+                    auto* card = dynamic_cast<CpuCard*>(b.get());
+                    if (!card || !b->enabled() || !card->ownsPort((uint16_t)p, t)) continue;
+                    out << " " << b->id << " (its own processor only)";
+                    own = true;
+                }
+                if (who.empty() && !own)
                     out << (t == Cycle::IoRead ? " nobody (an IN here reads FF)"
                                                : " nobody (an OUT here goes nowhere)");
                 for (auto* b : who) out << " " << b->id;
@@ -4737,8 +4790,7 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
             return true;
         }
         uint32_t A;
-        if (!addrSym(a[1], A, out)) return true;
-        A &= amax;  // A0-A23
+        if (!addrBus(a[1], A, out)) return true;
 
         for (Cycle t : {Cycle::MemRead, Cycle::MemWrite}) {
             cyc = BusCycle{};
@@ -5129,7 +5181,9 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
         if (!subunit(a[1], b, u, UnitUse::Mount, out)) return true;
         std::string err;
         if (!b->unmount(u.name, err)) {
-            out << b->id << ": " << err << "\n";
+            // Many boards' errors already name `<id>:<unit>`; don't name the board twice.
+            if (err.rfind(b->id + ":", 0) != 0) out << b->id << ": ";
+            out << err << "\n";
             failed_ = true;
         } else {
             // Only a ROM socket has pages to float; a drive is just empty (#577).
@@ -5180,22 +5234,21 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
             hi = lo | 0xFF;
         } else if (a[1].find('-') == std::string::npos && a[1].find('/') == std::string::npos) {
             if (!addrSym(a[1], lo, out)) return true;
-            if (lo > lim) {
-                if (view) {
-                    const int digits = lim > 0xFFFFF ? 6 : lim > 0xFFFF ? 5 : 4;
-                    char lb[32];
-                    std::snprintf(lb, sizeof lb, "%0*X-%0*X", digits, 0u, digits, (unsigned)lim);
-                    out << dumpRef_ << " reaches " << lb << "\n";
-                } else
-                    out << addrLimit() << "\n";
-                failed_ = true;
-                return true;
-            }
             hi = lo | 0xFF;
         } else if (!range(a[1], lo, hi, out)) {
             return true;
         }
-        if (hi > lim) hi = lim;
+        if (hi > lim) {  // refused, not cut at the top
+            if (view) {
+                const int digits = lim > 0xFFFFF ? 6 : lim > 0xFFFF ? 5 : 4;
+                char lb[32];
+                std::snprintf(lb, sizeof lb, "%0*X-%0*X", digits, 0u, digits, (unsigned)lim);
+                out << dumpRef_ << " reaches " << lb << "\n";
+            } else
+                out << addrLimit() << "\n";
+            failed_ = true;
+            return true;
+        }
         dumpNext_ = (hi + 1) & lim;  // wraps to 0 off the top of the bus, like the CPU
 
         // WIDTH is bytes-per-line. It is a COUNT -- it never reaches the machine --
@@ -5380,12 +5433,7 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
         std::vector<uint8_t> bytes;
         for (size_t i = first; i < a.size(); ++i) {
             uint32_t v;
-            if (!addr(a[i], v, out)) return true;
-            if (v > 0xFF) {
-                out << "byte is 8 bits: 00-FF (" << a[i] << ")\n";
-                failed_ = true;
-                return true;
-            }
+            if (!byteVal(a[i], v, out)) return true;
             bytes.push_back((uint8_t)v);
         }
         if (A + bytes.size() - 1 > 0xFFFF) {
@@ -5571,7 +5619,7 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
     if (cmd == "OUT") {
         if (!need(3, "OUT <port> <byte>")) return true;
         uint32_t p, v;
-        if (!addr(a[1], p, out) || !addr(a[2], v, out)) return true;
+        if (!addr(a[1], p, out) || !byteVal(a[2], v, out)) return true;
         if (p > 0xFF) {
             out << "port is one byte: 00-FF\n";
             failed_ = true;
@@ -5588,9 +5636,9 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
     }
 
     if (cmd == "FILL") {
-        if (!need(3, "FILL <range> <byte>")) return true;
+        if (!need(3, "FILL <range> <byte> [ROM]")) return true;
         uint32_t lo, hi, v;
-        if (!range(a[1], lo, hi, out) || !addr(a[2], v, out)) return true;
+        if (!range(a[1], lo, hi, out) || !byteVal(a[2], v, out)) return true;
         for (uint32_t A = lo; A <= hi; ++A) {
             if (romOverride) {
                 std::string why;
@@ -5621,9 +5669,16 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
                 for (size_t k = 1; k < a[i].size(); ++k) pat.push_back((uint8_t)a[i][k]);
             } else {
                 uint32_t v;
-                if (!addr(a[i], v, out)) return true;
+                if (!byteVal(a[i], v, out)) return true;
                 pat.push_back((uint8_t)v);
             }
+        }
+        // An empty pattern matches everywhere, and the loop bound below subtracts 1 from its
+        // size. `SEARCH 0-FF ""` is a mistake: say so.
+        if (pat.empty()) {
+            out << "SEARCH: the pattern is empty\n";
+            failed_ = true;
+            return true;
         }
         int hits = 0;
         for (uint32_t A = lo; A + pat.size() - 1 <= hi; ++A) {
@@ -5646,21 +5701,25 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
     if (cmd == "COMPARE") {
         if (!need(3, "COMPARE <range> <addr>")) return true;
         uint32_t lo, hi, dst;
-        if (!range(a[1], lo, hi, out) || !addrSym(a[2], dst, out)) return true;
-        int diff = 0;
+        if (!range(a[1], lo, hi, out) || !addrBus(a[2], dst, out)) return true;
+        // DEPOSIT's rule: a block that would run past the top is refused, not wrapped to 0.
+        if ((uint64_t)dst + (hi - lo) > amax) {
+            out << "the destination runs past " << fa(amax) << "\n";
+            failed_ = true;
+            return true;
+        }
+        // Print the first 32 mismatches, but count them all: the total is the real one.
+        uint32_t diff = 0;
         for (uint32_t A = lo; A <= hi; ++A) {
             uint8_t x = rdX(A), y = rdX(dst + (A - lo));
-            if (x != y) {
-                std::snprintf(buf, sizeof buf, "%s %s != %s %s", fa(A).c_str(),
-                              fmtByte(x).c_str(), fa(dst + (A - lo)).c_str(),
-                              fmtByte(y).c_str());
-                out << buf << "\n";
-                if (++diff > 32) {
-                    out << "... (more)\n";
-                    break;
-                }
-            }
+            if (x == y) continue;
+            if (++diff > 32) continue;
+            std::snprintf(buf, sizeof buf, "%s %s != %s %s", fa(A).c_str(),
+                          fmtByte(x).c_str(), fa(dst + (A - lo)).c_str(),
+                          fmtByte(y).c_str());
+            out << buf << "\n";
         }
+        if (diff > 32) out << "... (more)\n";
         out << diff << " difference(s)\n";
         return true;
     }
@@ -5668,7 +5727,13 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
     if (cmd == "MOVE") {
         if (!need(3, "MOVE <range> <dest>")) return true;
         uint32_t lo, hi, dst;
-        if (!range(a[1], lo, hi, out) || !addrSym(a[2], dst, out)) return true;
+        if (!range(a[1], lo, hi, out) || !addrBus(a[2], dst, out)) return true;
+        // DEPOSIT's rule: a block that would run past the top is refused, not wrapped to 0.
+        if ((uint64_t)dst + (hi - lo) > amax) {
+            out << "the destination runs past " << fa(amax) << "\n";
+            failed_ = true;
+            return true;
+        }
         std::vector<uint8_t> tmp;
         for (uint32_t A = lo; A <= hi; ++A) tmp.push_back(rdX(A));
         for (size_t k = 0; k < tmp.size(); ++k) {
@@ -5702,7 +5767,7 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
         bool haveAt = false;
         for (size_t i = 2; i + 1 < a.size(); ++i)
             if (is(a[i], "AT")) {
-                if (!addrSym(a[i + 1], at, out)) return true;
+                if (!addrBus(a[i + 1], at, out)) return true;
                 haveAt = true;
             }
 
@@ -5760,10 +5825,23 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
                 failed_ = true;
                 return true;
             }
+            // An S3 record has a 32-bit address. AT may bring it down; without AT it must fit.
             if (haveAt) relocateTo(img, at, amax);
+            else if (!img.empty() && img.hi() > amax) {
+                out << a[1] << " runs past " << fa(amax) << "\n";
+                failed_ = true;
+                return true;
+            }
         } else {
             if (!haveAt) {
                 out << a[1] << " is a flat binary and carries no addresses -- it needs AT <addr>\n";
+                failed_ = true;
+                return true;
+            }
+            // A flat binary goes byte for byte from AT. If its last byte would land past the
+            // top, refuse it: wrapping the rest to 0 would overwrite low memory.
+            if (!data.empty() && at + (uint64_t)data.size() - 1 > amax) {
+                out << a[1] << " runs past " << fa(amax) << "\n";
                 failed_ = true;
                 return true;
             }
@@ -5802,7 +5880,7 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
                 << "To program a ROM: LOAD " << a[1] << " ROM\n";
         }
         if (img.hasStart) {
-            std::snprintf(buf, sizeof buf, "  start address %s (no CPU yet)",
+            std::snprintf(buf, sizeof buf, "  start address %s (the PC is not set)",
                           (img.start > 0xFFFF ? fmtAddr(img.start) : fmtWord((uint16_t)img.start)).c_str());
             out << buf << "\n";
         }
@@ -5811,7 +5889,7 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
     }
 
     if (cmd == "SAVE") {
-        if (!need(3, "SAVE <file> <range> [FORMAT=BIN|HEX|OCTAL]")) return true;
+        if (!need(3, "SAVE <file> <range> [FORMAT=BIN|HEX|OCTAL|PRN]")) return true;
         a[1] = unquote(a[1]);
         a[1] = resolveInput(a[1]);  // ...the same rule as LOAD, in reverse
         uint32_t lo, hi;
@@ -6074,6 +6152,12 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
             } else if (!addrSym(a[1], lo, out)) {
                 return true;
             }
+            // These instruction sets decode in 16-bit addresses (the x86 ones are above).
+            if (lo > 0xFFFF || (haveRange && hi > 0xFFFF)) {
+                out << pcLimit(0xFFFF) << "\n";
+                failed_ = true;
+                return true;
+            }
         }
         if (a.size() >= 3 && !haveRange && !count(a[2], n, out)) return true;
 
@@ -6099,6 +6183,11 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
                 if (PrivateCpu* p = m_.privateOf(named, &owner)) {
                     uint32_t n = 1;
                     if (a.size() >= 3 && !count(a[2], n, out)) return true;  // DECIMAL
+                    if (n == 0) {  // it ran nothing and said nothing
+                        out << "STEP: the count must be 1 or more\n";
+                        failed_ = true;
+                        return true;
+                    }
                     const bool echo = n <= 32;
                     uint32_t   done = 0;
                     for (uint32_t i = 0; i < n; ++i) {
@@ -6137,6 +6226,11 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
 
         uint32_t n = 1;
         if (a.size() >= 2 && !count(a[1], n, out)) return true;  // a count: DECIMAL
+        if (n == 0) {  // it ran nothing and said nothing
+            out << "STEP: the count must be 1 or more\n";
+            failed_ = true;
+            return true;
+        }
 
         SigintGuard guard;
 
@@ -6329,10 +6423,7 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
             uint32_t at;
             if (!addrSym(a[1], at, out)) return true;
             if (at > cpu->pcMask()) {
-                // "address is 16 bits: 0000-FFFF", 20 bits on the 8088, 24 on the 80286
-                out << (cpu->pcMask() > 0xFFFFF  ? "address is 24 bits: 000000-FFFFFF\n"
-                        : cpu->pcMask() > 0xFFFF ? "address is 20 bits: 00000-FFFFF\n"
-                                                 : "address is 16 bits: 0000-FFFF\n");
+                out << pcLimit(cpu->pcMask()) << "\n";
                 failed_ = true;
                 return true;
             }
@@ -6487,6 +6578,28 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
             if (!(io ? addr(a[argi], lo, out) : addrSym(a[argi], lo, out))) return true;
             hi = lo;
         }
+        // An address that nothing can put on the bus, or in a PC, would be a breakpoint that
+        // never stops. A port has 16 bits (an 8086 family OUT DX). A PC has as many bits as
+        // the core named, or as the widest core in the machine.
+        const char* limit = nullptr;
+        if (io) {
+            if (hi > 0xFFFF) limit = "port is 16 bits: 0000-FFFF";
+        } else if (mem) {
+            if (hi > amax) limit = addrLimit();
+        } else {
+            uint32_t mask = coreFor ? coreFor->pcMask() : 0xFFFF;
+            if (!coreFor)
+                for (const auto& brd : m_.boards())
+                    if (auto* card = dynamic_cast<CpuCard*>(brd.get()))
+                        for (const auto& cu : card->cores())
+                            if (cu.core) mask = std::max(mask, cu.core->pcMask());
+            if (hi > mask) limit = pcLimit(mask);
+        }
+        if (limit) {
+            out << limit << "\n";
+            failed_ = true;
+            return true;
+        }
 
         // A CONDITION on the breakpoint. Two keywords, and which is legal depends on the
         // kind:
@@ -6608,6 +6721,13 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
         for (size_t i = 2; i < a.size(); ++i) {
             if (upper(a[i]).rfind("MASK=", 0) == 0) {
                 std::string list = a[i].substr(5);
+                // A mask that names nothing would be mask 0 -- which means NO mask, every
+                // cycle. Refused rather than read as the opposite of what it says.
+                if (list.find_first_not_of(',') == std::string::npos) {
+                    out << "TRACE: MASK= names nothing -- pick from IN,OUT,IRQ,DMA,CONTENTION\n";
+                    failed_ = true;
+                    return true;
+                }
                 size_t start = 0;
                 while (start <= list.size()) {
                     size_t comma = list.find(',', start);
@@ -6693,6 +6813,11 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
         if (a.size() > argi) {
             uint32_t cnt;
             if (!count(a[argi], cnt, out)) return true;
+            if (cnt == 0) {  // 0 asked for nothing, and the reply said the ring was empty
+                out << "HISTORY: the count must be 1 or more\n";
+                failed_ = true;
+                return true;
+            }
             n = cnt;
         }
 
@@ -6752,7 +6877,14 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
         // RESET CPU is a DEBUGGING CONVENIENCE AND NOT A REAL SIGNAL (DESIGN.md 6).
         // There is no wire on the backplane that resets the processor and nothing
         // else, and saying so is the difference between a tool and a lie.
-        if (a.size() >= 2 && is(a[1], "CPU")) {
+        // A word that is not CPU is refused: `RESET CPUX` used to pulse RESET* to every
+        // board, the one reset the operator did NOT ask for.
+        if (a.size() > 2 || (a.size() == 2 && !is(a[1], "CPU"))) {
+            out << "usage: RESET [CPU]\n";
+            failed_ = true;
+            return true;
+        }
+        if (a.size() == 2) {
             CpuCore* cpu = needCpu(out);
             if (!cpu) return true;
             cpu->reset(Reset::Bus);
@@ -6941,7 +7073,14 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
             }
             std::string shown = unquote(a[2]);                    // the name SHOW SYMBOLS prints
             std::string file  = resolveInput(shown);  // ...and where it actually is
-            bool replace = a.size() > 3 && is(a[3], "REPLACE");
+            // REPLACE is the one option; a misspelt one used to merge without a word.
+            if (a.size() > 4 || (a.size() == 4 && !is(a[3], "REPLACE"))) {
+                out << "SYMBOLS LOAD: unexpected '" << a[a.size() == 4 ? 3 : 4]
+                    << "' -- the only option is REPLACE\n";
+                failed_ = true;
+                return true;
+            }
+            bool replace = a.size() == 4;
 
             std::ifstream f(file, std::ios::binary);
             if (!f) {
@@ -7121,7 +7260,9 @@ bool Monitor::exec(const std::string& line, std::ostream& out) {
         return true;
     }
 
-    out << "unknown command '" << a[0] << "'. HELP lists them.\n";
+    // Reached only by a table entry with no handler above -- a programming error. The text
+    // is the one the dispatcher gives, so there is one message for one condition.
+    out << upper(a[0]) << ": unknown command. HELP lists them.\n";
     failed_ = true;
     return true;
 }

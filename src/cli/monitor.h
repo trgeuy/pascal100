@@ -9,6 +9,7 @@
 
 #include "core/machine.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <fstream>
@@ -62,6 +63,10 @@ public:
 
     bool failed() const { return failed_; }
     int exitCode() const { return failed_ ? 1 : 0; }
+
+    // How many idle naps this monitor's run loop has taken (#948). A test reads it, from
+    // another thread while RUN runs, to check the nap decision without timing the guest.
+    uint64_t idleNaps() const { return idleNaps_.load(); }
 
     // MCP mode: the server is single-threaded, so a command that enters the unbounded run
     // loop would hang the whole connection. When set, RUN sets PC and returns instead of
@@ -132,6 +137,10 @@ private:
     // addr(), but a loaded symbol's name resolves to its value first. ONLY for a
     // true address -- never a port or a byte, which addr() also parses (core/symbols.h).
     bool addrSym(const std::string& t, uint32_t& out, std::ostream& err);
+    // addrSym(), and the address must fit on the bus (A0-A23).
+    bool addrBus(const std::string& t, uint32_t& out, std::ostream& err);
+    // addr(), and the value must fit in one byte.
+    bool byteVal(const std::string& t, uint32_t& out, std::ostream& err);
     bool count(const std::string& t, uint32_t& out, std::ostream& err);
     bool range(const std::string& t, uint32_t& lo, uint32_t& hi, std::ostream& err);
 
@@ -282,6 +291,7 @@ private:
     Machine& m_;
     bool failed_ = false;
     bool quit_ = false;
+    std::atomic<uint64_t> idleNaps_{0};  // see idleNaps()
     bool mcpMode_ = false;  // RUN parks instead of blocking -- see setMcpMode()
     ConsoleHolds consoleHolds_;  // empty = wiredToConsole
     ConsoleTaker consoleTaker_;  // empty = takeConsole() with consoleHolds_

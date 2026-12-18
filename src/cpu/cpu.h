@@ -216,6 +216,10 @@ public:
     // every run() (one per STEP), so it must not allocate. Override it with cores().
     virtual size_t coreCount() const { return 1; }
 
+    // Does this card take port `addr` for its OWN processor, with no decode on the bus
+    // (AddressTranslator::ownsIo)? WHO IO asks: Bus::respondersTo() cannot see these ports.
+    virtual bool ownsPort(uint16_t, Cycle) const { return false; }
+
     // APPLY A PENDING SWITCH, AT AN INSTRUCTION BOUNDARY. The run loop calls this between
     // instructions -- after the clock has advanced and DMA has run, before it records the
     // next instruction -- and only on a board with more than one core. Machine::cpu() also
