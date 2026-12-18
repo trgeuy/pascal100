@@ -45,10 +45,13 @@
 # -- a failed boot is a finding, not a script error -- so failures are handled explicitly and
 # tallied, and the script's own exit status is the count of findings.
 #
-#   usage: tools/verify-package.sh [--keep] [--require-notarized] <archive>
+#   usage: tools/verify-package.sh [--keep] [--release] [--require-notarized] <archive>
 #
 #     --keep     Leave the scratch extraction directory instead of deleting it, to debug a
 #                failure by hand (the message names the directory).
+#     --release  `--version` must be exactly `pascal100 X.Y.Z`, the version in the archive's
+#                name. Give it for a release package. A build that is not at the tag has a
+#                `-N-gSHA` suffix, and without --release only the start of the line is checked.
 #     --require-notarized
 #                macOS: the program must be signed with a Developer ID, Apple must have
 #                notarized it, and it must start with the quarantine mark a browser adds.
@@ -63,20 +66,22 @@ map=$root/docs/package.map
 manual=$root/docs/manual
 
 keep=0
+release=0
 notarized=0
 archive=""
 while [ $# -gt 0 ]; do
   case $1 in
     --keep) keep=1; shift ;;
+    --release) release=1; shift ;;
     --require-notarized) notarized=1; shift ;;
-    -h|--help) echo "usage: tools/verify-package.sh [--keep] [--require-notarized] <archive>"; exit 0 ;;
+    -h|--help) echo "usage: tools/verify-package.sh [--keep] [--release] [--require-notarized] <archive>"; exit 0 ;;
     -*) echo "verify-package: unknown option $1" >&2; exit 1 ;;
     *)  [ -z "$archive" ] || { echo "verify-package: only one archive, got '$archive' and '$1'" >&2; exit 1; }
         archive=$1; shift ;;
   esac
 done
 
-[ -n "$archive" ] || { echo "verify-package: no archive given. usage: tools/verify-package.sh [--keep] <archive>" >&2; exit 1; }
+[ -n "$archive" ] || { echo "verify-package: no archive given. usage: tools/verify-package.sh [--keep] [--release] [--require-notarized] <archive>" >&2; exit 1; }
 [ -f "$archive" ] || { echo "verify-package: $archive does not exist" >&2; exit 1; }
 [ -f "$map" ]     || { echo "verify-package: $map is missing -- run from a checkout of the repo" >&2; exit 1; }
 case $notarized:$archive in
@@ -402,6 +407,115 @@ esac
 if [ "$_tools_ok" -eq 1 ]; then passed=$((passed + 1)); echo "  PASS tools/ has the mirror-watch scripts and the LBR tools"
 else failed=$((failed + 1)); echo "  ---- FAIL tools/ (the mirror-watch scripts and the LBR tools)"; fi
 
+# THE SHIPPED BINARY HAS ITS WINDOW. build-package.sh asks the binary it packs, but this is the
+# binary a user unpacks. The video row says "SDL3 -- windowed (...)" only when SDL3 is compiled
+# in with a real video backend; a headless build boots every guest and draws nothing.
+total=$((total + 1))
+if "$bin" -n -x 'SHOW VERSION' 2>/dev/null </dev/null | tr -d '\r' | grep -q '^ *video *SDL3 -- windowed ('; then
+  passed=$((passed + 1)); echo "  PASS SHOW VERSION: video SDL3 -- windowed"
+else
+  failed=$((failed + 1)); echo "  ---- FAIL SHOW VERSION has no 'video  SDL3 -- windowed (' row: a headless build"
+fi
+
+# THE VERSION IS THE ONE IN THE ARCHIVE'S NAME. With --release, with no suffix: a `-N-gSHA`
+# suffix means it was not built at the tag, and `(modified)` means a dirty tree.
+total=$((total + 1))
+_want=$(basename "$archive" | sed -n 's/^pascal100-\([0-9][0-9.]*\)-.*/\1/p')
+_got=$("$bin" --version 2>/dev/null </dev/null | tr -d '\r' | head -n 1)
+_ok=0
+if [ -n "$_want" ]; then
+  if [ "$_got" = "pascal100 $_want" ]; then _ok=1
+  elif [ "$release" -eq 0 ]; then
+    case $_got in "pascal100 $_want-"*|"pascal100 $_want "*) _ok=1 ;; esac
+  fi
+fi
+if [ "$_ok" -eq 1 ]; then
+  passed=$((passed + 1)); echo "  PASS --version: $_got"
+else
+  failed=$((failed + 1)); echo "  ---- FAIL --version is '$_got', not 'pascal100 ${_want:-X.Y.Z (no version in the archive name)}'"
+fi
+
+# macOS and Linux: SDL3 IS INSIDE THE BINARY. A line that names SDL is a library that a user's
+# machine may not have: /opt/homebrew/... on a Mac, a distro libSDL3.so on Linux. The tool must
+# give a list: no list at all is not a pass.
+case $archive in
+  *-macos-*.tar.gz) _tool="otool -L"; _list=$(otool -L "$bin" 2>&1) && _rc=0 || _rc=$? ;;
+  *-linux-*.tar.gz) _tool="ldd"; _list=$(ldd "$bin" 2>&1) && _rc=0 || _rc=$? ;;
+  *) _tool="" ;;
+esac
+if [ -n "$_tool" ]; then
+  total=$((total + 1))
+  if [ "$_rc" -ne 0 ] || echo "$_list" | grep -qiE 'sdl|not found'; then
+    failed=$((failed + 1)); echo "  ---- FAIL $_tool names an SDL library, a missing one, or gave an error:"
+    echo "$_list" | sed 's/^/    /'
+  else
+    passed=$((passed + 1)); echo "  PASS $_tool: no SDL library"
+  fi
+fi
+
+# Linux: THE OLDEST glibc IT STARTS ON. The program needs the newest GLIBC_ symbol version it
+# names. The 0.4.0 and 0.4.1 packages were built on a newer system: they needed 2.43 and did not
+# start on Ubuntu 22.04, which has 2.35. This reads the file, so it works on a new system too.
+glibc_max=2.35
+case $archive in
+  *-linux-*.tar.gz)
+    total=$((total + 1))
+    _need=$(LC_ALL=C grep -aoE 'GLIBC_[0-9]+\.[0-9]+' "$bin" | sed 's/^GLIBC_//' | sort -t. -k1,1n -k2,2n | tail -n 1)
+    if [ -n "$_need" ] && [ "$(printf '%s\n%s\n' "$_need" "$glibc_max" | sort -t. -k1,1n -k2,2n | tail -n 1)" = "$glibc_max" ]; then
+      passed=$((passed + 1)); echo "  PASS needs glibc $_need (the limit is $glibc_max, Ubuntu 22.04)"
+    else
+      failed=$((failed + 1)); echo "  ---- FAIL needs glibc '${_need:-unknown}', and the limit is $glibc_max. Build it in Ubuntu 22.04"
+    fi ;;
+esac
+
+# macOS: THE OLDEST macOS IT RUNS ON. A release is built for 11.0 (CMAKE_OSX_DEPLOYMENT_TARGET).
+# A binary that says the build machine's own version refuses to start on every older Mac.
+case $archive in
+  *-macos-*.tar.gz)
+    total=$((total + 1))
+    _minos=$(vtool -show-build "$bin" 2>/dev/null | awk '$1 == "minos" { print $2 }' | sort -u | tr '\n' ' ' | sed 's/ *$//')
+    if [ "$_minos" = "11.0" ]; then
+      passed=$((passed + 1)); echo "  PASS minos 11.0"
+    else
+      failed=$((failed + 1)); echo "  ---- FAIL minos is '${_minos:-unknown}', not 11.0"
+    fi ;;
+esac
+
+# Windows: NO DLL A USER MAY NOT HAVE. SDL3 is linked in statically, and so is the C++ runtime
+# (/MT), so the program must name neither SDL3.dll nor VCRUNTIME140.dll. dumpbin comes with
+# Visual Studio; vswhere, at a fixed path, finds it. With no Visual Studio, say so loudly.
+dumpbin_skipped=0
+case $archive in
+  *-windows-*.zip)
+    _vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+    _dumpbin=""
+    if [ -f "$_vswhere" ]; then
+      _dumpbin=$("$_vswhere" -latest -products '*' -find 'VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe' 2>/dev/null \
+                 | tr -d '\r' | head -n 1)
+    fi
+    if [ -z "$_dumpbin" ] || [ ! -f "$_dumpbin" ]; then
+      dumpbin_skipped=1
+    else
+      total=$((total + 1))
+      # -dependents, not /dependents: Git Bash rewrites an argument that starts with / into a
+      # Windows path before dumpbin sees it. Git Bash also finds `pascal100` with no `.exe`, so
+      # $bin can lack it, and dumpbin opens only the exact name.
+      _exe=$bin
+      case $_exe in *.exe) ;; *) _exe=$_exe.exe ;; esac
+      _deps=$("$_dumpbin" -dependents "$_exe" 2>&1 | tr -d '\r')
+      _bad=$(echo "$_deps" | grep -iE '^ *(SDL3|VCRUNTIME140[_0-9]*|MSVCP140[_0-9]*)\.dll' || true)
+      if ! echo "$_deps" | grep -qi 'KERNEL32.dll'; then
+        failed=$((failed + 1)); echo "  ---- FAIL dumpbin -dependents gave no DLL list:"
+        echo "$_deps" | sed 's/^/    /'
+      elif [ -n "$_bad" ]; then
+        failed=$((failed + 1)); echo "  ---- FAIL the program needs a DLL that a user may not have:"
+        echo "$_bad" | sed 's/^/    /'
+      else
+        passed=$((passed + 1)); echo "  PASS dumpbin -dependents: system DLLs only"
+      fi
+    fi ;;
+esac
+
 # THE macOS SIGNATURE (tools/macos-sign.sh). Every macOS package must carry a valid one; a
 # release package must also be a Developer ID one that Apple notarized, and must START with the
 # quarantine mark on it -- the state a browser download is in, which is what a user has.
@@ -456,14 +570,19 @@ if [ "$((total + failed))" -eq 0 ]; then
   exit 2
 fi
 
+if [ "$dumpbin_skipped" -ne 0 ]; then
+  echo "verify-package: NOTE -- the DLL check was NOT run (no Visual Studio dumpbin on this machine)." >&2
+  echo "  Run: dumpbin /dependents pascal100.exe -- it must name no SDL3.dll and no VCRUNTIME140.dll." >&2
+fi
+
 if [ "$optchecked" -ne 0 ]; then
   echo "verify-package: NOTE -- $optchecked command(s) with options: machine file checked, options not run." >&2
 fi
 
 if [ "$failed" -ne 0 ]; then
-  echo "verify-package: FAIL -- $failed of $((passed + failed)) manual commands did not reach their documented prompt." >&2
+  echo "verify-package: FAIL -- $failed of $((passed + failed)) checks failed (the manual's commands, and the program itself)." >&2
   exit 1
 fi
 
-echo "verify-package: PASS -- $passed/$passed manual commands reached their documented prompt."
+echo "verify-package: PASS -- $passed/$passed checks passed (the manual's commands, and the program itself)."
 exit 0

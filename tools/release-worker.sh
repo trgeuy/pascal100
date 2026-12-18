@@ -181,10 +181,10 @@ self_test() {
   expect "a second line is refused"   \
     "$(rc version_ok "$(printf 'pascal100 1.3.0\nSDL3 3.4.12')" 1.3.0)" 1
 
-  printf '%s\n' 'verify-package: PASS -- 4/4 manual commands reached their documented prompt' \
+  printf '%s\n' 'verify-package: PASS -- 4/4 checks passed' \
     > "$t/verify"
   expect "the verify pass line"                    "$(rc verify_line "$t/verify")" 0
-  printf '%s\n' 'verify-package: FAIL -- 3/4 manual commands' > "$t/noverify"
+  printf '%s\n' 'verify-package: FAIL -- 3 of 4 checks failed' > "$t/noverify"
   expect "a verify FAIL is refused"                "$(rc verify_line "$t/noverify")" 1
 
   printf '%s\n' '1/2 Test #57: serial-hw ........   Passed    2.10 sec' \
@@ -468,7 +468,7 @@ case $target in
 esac
 
 # --- 7. Prove the manual true against the ARCHIVE. ------------------------------------------
-run 7 tools/verify-package.sh $notary "$archive"
+run 7 tools/verify-package.sh --release $notary "$archive"
 r_verify=$(verify_line "$out") || { r_verify="no PASS line"; stop 7 "verify-package.sh did not print its PASS line"; }
 [ "$rc" = 0 ] || stop 7 "verify-package.sh exit status $rc"
 
