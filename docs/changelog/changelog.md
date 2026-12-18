@@ -10,6 +10,80 @@ register, the bit or the command that was wrong.
 
 ---
 
+## 0.6.0
+
+**0.6.0 adds the CADzilla, a graphics board with its own drawing processor, and an example that
+uses it. Video windows now work while an AI drives the machine over `--mcp`. The System Support 1
+gives two interrupts that it lost before. The monitor refuses a value that does not fit. Before,
+it cut the value and did something else.**
+
+**Changed: 0.5.0 and earlier cannot read a snapshot from this release.** The snapshot format is
+now 12. `RESTORE` still reads the older formats. A snapshot from 0.5.0 restores every board.
+
+**New: the CADzilla graphics board (`cadzilla`).** This is a new custom board made of parts from the
+1980s. It has a Hitachi HD63484 ACRTC with 2 MB of frame memory, and a Brooktree Bt453 color table.
+The guest does not write pixels. It sends commands, such as a line, a circle or an area fill, and
+the chip draws. The board opens a window of 640x480, 800x600 or 1024x768.
+
+- `host_bus` sets 8-bit or 16-bit I/O. With `16`, one I/O cycle moves a whole word. It is the first
+  board here that uses the 16-bit I/O transfers of 0.4.1.
+- `draw_rate=real` gives each command the time that the Hitachi data sheet gives. The default,
+  `full`, completes each command immediately.
+- The `wiring` line of `SHOW` says `ok`, or names the ACRTC setting that does not agree with the
+  board.
+- Where the real chip differs from its manual, the board does what the chip does. The User Manual
+  lists the differences.
+
+`BOARDS ADD cadzilla cad0` adds one to a machine. The User Manual and `docs/boards/cadzilla.md`
+describe the board.
+
+**New: the `cadzilla86` example.** It is the CP/M-86 machine of `examples/cpm86` with a CADzilla at
+port `70`, set for 16-bit I/O. It uses the disk of the `cpm86` example, so a write changes that
+example too. The disk has no drawing program: the README shows how to write to the board.
+
+**New: `DISPLAY CLOSE` closes every video window.** The guest does not stop. The windows stay shut
+until the guest runs again.
+
+**Changed: 16-bit I/O on the Pascal-100.** A MicroEngine access to word `FEpp` asks for 16 bits. If
+the board at port `pp` answers SIXTN\*, one cycle moves the word. If not, the access is the 8-bit
+cycle that it was before.
+
+**Changed: `WHO IO` takes a 16-bit port, 0000-FFFF, as `BREAK IO` does.** Before, it kept only the
+low two digits, so `WHO IO FC40` gave the answer for port `40`. It also names the ports that only
+the processor card itself uses. On a CPU 86/87, `WHO IO FFF0` says `cpu0 (its own processor only)`.
+
+**Fixed: video windows under `--mcp`.** The server never read the events of a window. The desktop
+said that the window did not respond, and its close box did nothing. Now the window responds, also
+while nothing runs. The close box closes it at once. It can open again at the next `run`, `start`
+or `step`.
+
+**Fixed: the monitor cut a value that did not fit, with no message.** `FILL 0-F 1FF` wrote `FF`,
+and `MOVE 0-FF FFFFF0` ran past the end of memory. Now these commands give an error and change
+nothing:
+
+- A byte over `FF` in `FILL`, `OUT` or `SEARCH`, and an empty `SEARCH` pattern.
+- A block of `MOVE` or `COMPARE`, or a file of `LOAD`, that runs past `FFFFFF`.
+- An address that does not fit in `DISASM`, `BREAK` or `WHO`. A PC breakpoint has the width of the
+  processor: 16 bits, 20 on the 8086 and 8088, and 24 on the 80286.
+- A number of more than 32 bits. `DUMP 100000000` showed address 0.
+- A count of 0 in `STEP` or `HISTORY`.
+- A word that `RESET` or `SYMBOLS LOAD` does not know, and an empty `MASK=` in `TRACE`. `RESET FOO`
+  reset the machine.
+
+**Fixed: `COMPARE` stopped at the 33rd difference and gave 33 as the total.** Now it prints the
+first 32 differences and counts all of them. `HELP` said that `COMPARE` can read a file. It cannot,
+and the text is corrected.
+
+**Fixed: two interrupt faults of the System Support 1 (`ss1`).**
+
+- A timer request could end before the processor acknowledged it, with `clock_hz = 0`. No board
+  answered, so an 8086 took vector `FF`. Now the 8259A answers with its default IR7, as the real
+  chip does.
+- In edge-triggered mode, an 8253 counter in mode 2 interrupted only once. Now it interrupts each
+  period.
+
+---
+
 ## 0.5.0
 
 **0.5.0 adds `FAULT`, which makes a sector of a disk bad to test the retry code of a guest. It
