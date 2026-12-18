@@ -87,7 +87,8 @@ jobs:
           archive=$(ls dist-out/pascal100-*-${{ matrix.target }}.* | head -n 1)
           echo "archive: $archive"
           case $archive in
-            *.zip)    (cd smoke && unzip -q "../$archive") ;;
+            # Windows: its own tar reads a zip. The runner image has no unzip since December 2026.
+            *.zip)    /c/Windows/System32/tar.exe -xf "$archive" -C smoke ;;
             *.tar.gz) tar -xzf "$archive" -C smoke ;;
           esac
           pkg=$(ls -d smoke/pascal100-*)
