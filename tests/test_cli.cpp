@@ -669,6 +669,224 @@ void test_cli() {
               "FILL and DUMP work on a backplane with no processor");
     }
 
+    SECTION("COMPARE prints the first 32 differences and counts all of them (#52)");
+    {
+        Machine mc;
+        Monitor cmon(mc);
+        std::ostringstream o;
+        cmon.exec("BOARDS ADD memory mem0", o);
+        cmon.exec("REGION ADD mem0 type=ram at=0 size=1K", o);
+        cmon.exec("FILL 0-FF 00", o);
+        cmon.exec("FILL 100-1FF 11", o);
+        cmon.exec("FILL 200-2FF 00", o);
+        cmon.exec("FILL 280-280 AA", o);
+
+        std::ostringstream oneDiff;
+        cmon.exec("COMPARE 0-FF 200", oneDiff);
+        CHECK(oneDiff.str() == "000080 00 != 000280 AA\n1 difference(s)\n",
+              "COMPARE lists one mismatch and a total of 1");
+
+        std::ostringstream all;
+        cmon.exec("COMPARE 0-FF 100", all);
+        const std::string s = all.str();
+        size_t shown = 0;
+        for (size_t p = s.find(" != "); p != std::string::npos; p = s.find(" != ", p + 1)) ++shown;
+        CHECK(shown == 32, "COMPARE prints 32 mismatches, no more");
+        CHECK(s.find("00001F 00 != 00011F 11\n... (more)\n") != std::string::npos,
+              "the 32nd mismatch is 00001F, then the cut is marked");
+        CHECK(s.find("256 difference(s)") != std::string::npos,
+              "COMPARE counts every mismatch past the 32 it prints: 256, not 33");
+    }
+
+    SECTION("a value that does not fit is refused -- never cut or wrapped (#53)");
+    {
+        namespace fs = std::filesystem;
+        Machine mw;
+        Monitor wm(mw);
+        std::ostringstream o;
+        wm.exec("BOARDS ADD memory mem0", o);
+        wm.exec("REGION ADD mem0 type=ram at=0 size=64K", o);
+        wm.exec("FILL 0-FFFF 00", o);
+        auto exec1 = [&](const std::string& line) {
+            std::ostringstream r;
+            wm.exec(line, r);
+            return r.str();
+        };
+        auto has = [](const std::string& s, const char* what) {
+            return s.find(what) != std::string::npos;
+        };
+        const char* k24 = "address is 24 bits: 000000-FFFFFF";
+
+        CHECK(has(exec1("FILL 0-F 1FF"), "byte is 8 bits: 00-FF (1FF)"), "FILL refuses a byte over FF");
+        CHECK(mw.bus.peek(0) == 0x00, "...and fills nothing");
+        CHECK(has(exec1("OUT 10 1FF"), "byte is 8 bits: 00-FF (1FF)"), "OUT refuses a byte over FF");
+        CHECK(has(exec1("SEARCH 0-F 1234"), "byte is 8 bits: 00-FF (1234)"),
+              "SEARCH refuses a pattern byte over FF, rather than searching for 34");
+        const std::string empty = exec1("SEARCH 10-13 \"\"");
+        CHECK(has(empty, "SEARCH: the pattern is empty") && !has(empty, "match"),
+              "an empty SEARCH pattern is an error");
+
+        // The 24-bit bus: a range, a destination and a LOAD address end at FFFFFF.
+        CHECK(has(exec1("FILL FFFFF8/10 AA"), k24), "FILL refuses a range past FFFFFF");
+        CHECK(has(exec1("FILL 2/FFFFFFFF AA"), k24), "a LEN that would wrap 32 bits is refused as too far");
+        CHECK(mw.bus.peek(0) == 0x00, "...and 0 is not filled by a wrap");
+        wm.exec("FILL 0-F 11", o);
+        wm.exec("FILL 20-2F 22", o);
+        CHECK(has(exec1("MOVE 20-2F FFFFF8"), "the destination runs past FFFFFF"),
+              "MOVE refuses a block whose end lands past FFFFFF");
+        CHECK(has(exec1("MOVE 20-2F 1000000"), k24), "MOVE refuses a destination past FFFFFF");
+        CHECK(mw.bus.peek(0) == 0x11 && mw.bus.peek(7) == 0x11, "...and neither wrote at 0");
+        CHECK(has(exec1("COMPARE 0-F FFFFF8"), "the destination runs past FFFFFF"),
+              "COMPARE refuses a second block past FFFFFF");
+        CHECK(has(exec1("COMPARE 0-F 1000000"), k24), "COMPARE refuses an address past FFFFFF");
+        CHECK(has(exec1("WHO 1000000"), k24), "WHO refuses an address past FFFFFF");
+        CHECK(has(exec1("DISASM 10000 CPU=8080"), "address is 16 bits"), "DISASM refuses 10000");
+        CHECK(has(exec1("DISASM 1000000 CPU=Z80"), "address is 16 bits"), "DISASM refuses 1000000");
+        CHECK(has(exec1("DISASM FFF0-10010 CPU=8080"), "address is 16 bits"),
+              "DISASM refuses a range past FFFF");
+
+        const fs::path dir = fs::temp_directory_path() / "pascal100-53";
+        fs::create_directories(dir);
+        const std::string bin = "\"" + (dir / "x.bin").generic_string() + "\"";
+        {
+            std::ofstream f(dir / "x.bin", std::ios::binary);
+            f << std::string(32, '\x77');
+            std::ofstream s(dir / "x.s37", std::ios::binary);
+            // S3, count 06, address 01000000, data 5A: 06+01+5A = 61, checksum 9E.
+            s << "S306010000005A9E\n";
+        }
+        CHECK(has(exec1("LOAD " + bin + " AT FFFFF0"), "x.bin runs past FFFFFF"),
+              "LOAD refuses a flat binary whose end lands past FFFFFF");
+        CHECK(has(exec1("LOAD " + bin + " AT 1000000"), k24), "LOAD AT refuses 1000000");
+        const std::string s37 = "\"" + (dir / "x.s37").generic_string() + "\"";
+        CHECK(has(exec1("LOAD " + s37), "x.s37 runs past FFFFFF"),
+              "LOAD refuses an S3 record past FFFFFF with no AT");
+        CHECK(mw.bus.peek(0) == 0x11, "...and none of them wrote at 0");
+        CHECK(has(exec1("LOAD " + s37 + " AT 40"), "loaded 1 bytes") && mw.bus.peek(0x40) == 0x5A,
+              "AT brings the same record down");
+        CHECK(has(exec1("LOAD " + bin + " AT FFE0"), "loaded 32 bytes") && mw.bus.peek(0xFFFF) == 0x77,
+              "a LOAD across the top of a 64K segment is legal");
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+
+        const size_t nBreaks = mw.debug.breakpoints().size();
+        CHECK(has(exec1("BREAK 10000"), "address is 16 bits"), "BREAK refuses a PC over FFFF");
+        CHECK(has(exec1("BREAK FFF0-10010"), "address is 16 bits"), "...and a range that ends there");
+        CHECK(has(exec1("BREAK MEM W 1000000"), k24), "BREAK MEM refuses an address over FFFFFF");
+        CHECK(has(exec1("BREAK IO R 10000"), "port is 16 bits: 0000-FFFF"), "BREAK IO refuses 10000");
+        CHECK(has(exec1("BREAK IO R FFF0-10000"), "port is 16 bits: 0000-FFFF"),
+              "BREAK IO refuses a port range that ends over FFFF");
+        CHECK(mw.debug.breakpoints().size() == nBreaks, "none of them was added");
+        CHECK(has(exec1("WHO IO 10010"), "port is 16 bits: 0000-FFFF"), "WHO IO refuses 10010");
+
+        // The edges stay legal.
+        CHECK(has(exec1("FILL FFFFF0-FFFFFF 22"), "filled FFFFF0-FFFFFF"), "FILL may end at FFFFFF");
+        CHECK(has(exec1("MOVE 0-F FFFFF0"), "16 bytes moved"), "MOVE may end at FFFFFF");
+        CHECK(has(exec1("BREAK IO W FFFF"), "io w   FFFF"), "BREAK IO W FFFF is a port");
+        CHECK(has(exec1("BREAK MEM W FFFFFF"), "mem w  FFFFFF"), "BREAK MEM W FFFFFF is an address");
+        CHECK(has(exec1("WHO FFFFFF"), "FFFFFF read"), "WHO FFFFFF answers");
+        CHECK(has(exec1("WHO IO FFFF"), "port FFFF IN:"), "WHO IO FFFF answers");
+        CHECK(has(exec1("WHO IO FF"), "port FF IN:"), "WHO IO FF prints two digits");
+    }
+
+    SECTION("WHO IO names the board at a 16-bit port, and BREAK takes a core's own address width (#53)");
+    {
+        auto has = [](const std::string& s, const char* what) {
+            return s.find(what) != std::string::npos;
+        };
+        Machine mp;
+        Monitor pm(mp);
+        std::ostringstream o;
+        pm.exec("BOARDS ADD cpu8687 cpu0", o);
+        pm.exec("BOARDS ADD spuz spuz0", o);
+        auto exec1 = [&](const std::string& line) {
+            std::ostringstream r;
+            pm.exec(line, r);
+            return r.str();
+        };
+        CHECK(has(exec1("WHO IO FC40"), "port FC40 OUT: spuz0\n"), "the SPUZ takes an OUT to FC40");
+        CHECK(!has(exec1("WHO IO 40"), "spuz0"), "...and not to 40: it decodes A0-A15");
+        CHECK(has(exec1("WHO IO FFF0"), "port FFF0 IN:  cpu0 (its own processor only)\n"
+                                        "port FFF0 OUT: cpu0 (its own processor only)\n"),
+              "the CPU 86/87's own 80130 is named, not `nobody`");
+        const std::string mm = exec1("WHO IO FD");
+        CHECK(has(mm, "port FD IN:  nobody") && has(mm, "port FD OUT: cpu0 (its own processor only)"),
+              "its Memory Manager is write-only");
+        CHECK(has(exec1("BREAK FFFF0"), "pc     FFFF0"), "an 8086 has a 20-bit PC");
+        CHECK(has(exec1("BREAK 100000"), "address is 20 bits: 00000-FFFFF"), "...and no more");
+
+        pm.exec("BOARDS REMOVE cpu0", o);
+        pm.exec("BOARDS ADD cpu286 cpu0", o);
+        CHECK(has(exec1("WHO IO 1F8"), "port 01F8 OUT: cpu0 (its own processor only)"),
+              "the CPU 286's Memory Manager at 01F8");
+        CHECK(has(exec1("BREAK FFFFF0"), "pc     FFFFF0"), "an 80286 has a 24-bit PC");
+        CHECK(has(exec1("BREAK spuz0:z80 10000"), "address is 16 bits"),
+              "a core that is named gives its own limit");
+        CHECK(has(exec1("DUMP spuz0:z80 0-1FFFF"), "spuz0:z80 reaches 0000-FFFF"),
+              "a DUMP range past a core's memory is refused, not cut");
+        CHECK(has(exec1("STEP spuz0:z80 0"), "STEP: the count must be 1 or more"),
+              "STEP <core> 0 is refused");
+    }
+
+    SECTION("a number past 32 bits, and a wrong word, is refused -- never cut or ignored (#53)");
+    {
+        Machine mx;
+        Monitor xm(mx);
+        std::ostringstream o;
+        xm.exec("MACHINE default", o);  // a CPU, memory, and a disk board with empty drives
+        auto exec1 = [&](const std::string& line) {
+            std::ostringstream r;
+            xm.exec(line, r);
+            return r.str();
+        };
+        auto has = [](const std::string& s, const char* what) {
+            return s.find(what) != std::string::npos;
+        };
+
+        xm.exec("SET REG PC 123", o);
+        const uint8_t at0 = mx.bus.peek(0);
+        CHECK(has(exec1("EX 100000000"), "too large: '100000000'"), "EXAMINE refuses 2^32");
+        CHECK(mx.cpu()->pc() == 0x123, "...and does not move the PC to 0000");
+        CHECK(has(exec1("FILL 0 100000041"), "too large"), "FILL refuses a byte past 32 bits");
+        CHECK(mx.bus.peek(0) == at0, "...and fills nothing");
+        CHECK(has(exec1("IN 100000010"), "too large"), "IN refuses a port past 32 bits");
+        CHECK(has(exec1("STEP 4294967297"), "too large"), "STEP refuses a count past 32 bits");
+        CHECK(has(exec1("STEP 0"), "STEP: the count must be 1 or more"), "STEP 0 is refused");
+        CHECK(mx.cpu()->pc() == 0x123, "...and nothing ran");
+
+        CHECK(has(exec1("RESET CPUX"), "usage: RESET [CPU]"), "RESET refuses a word that is not CPU");
+        CHECK(mx.cpu()->pc() == 0x123, "...and resets nothing");
+        CHECK(has(exec1("RESET CPU"), "CPU reset") && mx.cpu()->pc() == 0, "RESET CPU still works");
+
+        xm.exec("STEP 3", o);
+        CHECK(has(exec1("HISTORY 0"), "HISTORY: the count must be 1 or more"), "HISTORY 0 is refused");
+        CHECK(has(exec1("HISTORY BUS 0"), "the count must be 1 or more"), "HISTORY BUS 0 is refused");
+        CHECK(!has(exec1("HISTORY 2"), "no CPU history"), "HISTORY 2 gives the history");
+
+        CHECK(has(exec1("TRACE ON MASK="), "TRACE: MASK= names nothing"), "an empty MASK= is refused");
+        CHECK(has(exec1("TRACE ON MASK=,"), "MASK= names nothing"), "a MASK= of commas is refused");
+        CHECK(has(exec1("TRACE ON MASK=IN"), "trace on"), "MASK=IN is accepted");
+        xm.exec("TRACE OFF", o);
+
+        const std::filesystem::path sym = std::filesystem::temp_directory_path() / "pascal100-53.sym";
+        {
+            std::ofstream f(sym, std::ios::binary);
+            f << "0100 START\r\n";
+        }
+        const std::string symName = "\"" + sym.generic_string() + "\"";
+        CHECK(has(exec1("SYMBOLS LOAD " + symName + " REPLAC"),
+                  "SYMBOLS LOAD: unexpected 'REPLAC' -- the only option is REPLACE"),
+              "SYMBOLS LOAD refuses a word that is not REPLACE");
+        CHECK(has(exec1("SYMBOLS LOAD " + symName + " REPLACE X"), "unexpected 'X'"), "...and a second word");
+        CHECK(mx.syms.empty(), "...and loads nothing");
+        CHECK(has(exec1("SYMBOLS LOAD " + symName + " REPLACE"), "1 symbol(s)"), "REPLACE still loads");
+        std::filesystem::remove(sym);
+
+        const std::string um = exec1("UNMOUNT fd0:drive0");
+        CHECK(has(um, "fd0:drive0 is empty") && !has(um, "fd0: fd0:"),
+              "UNMOUNT of an empty drive names the board once");
+    }
+
     SECTION("SET CONSOLE base=octal -- the wire class reads and writes SPLIT octal");
     {
         // MITS documentation and the front panel speak octal. base=octal moves the
@@ -3597,6 +3815,18 @@ void test_achieved_hz() {
         mc.exec("SAVE " + dat + " 0-1 FORMAT=PRN", d8);
         CHECK(d8.str().find("no CPU") != std::string::npos,
               "a .PRN with no CPU to disassemble is refused, not written empty");
+
+        // A start record is reported, and LOAD leaves the PC alone. The message said
+        // "(no CPU yet)" on every machine, a CPU or not.
+        const std::string startHex = (dir / "start.hex").generic_string();
+        {
+            std::ofstream f(startHex);
+            f << ":02010000AABB98\n:0400000500000100F6\n:00000001FF\n";  // start 0100
+        }
+        std::ostringstream s1;
+        mc.exec("LOAD " + startHex, s1);
+        CHECK(s1.str().find("start address 0100 (the PC is not set)") != std::string::npos,
+              "LOAD reports a HEX start address and says the PC is not set");
 
         fs::remove_all(dir, ec);
     }

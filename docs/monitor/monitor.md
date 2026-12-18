@@ -251,7 +251,14 @@ decode A16-A23 gets one row, marked `all segments`. `TRACE` and `HISTORY BUS` sh
 64K segment above segment 00, and `LOAD` reads it. A `.PRN` listing uses processor addresses, so
 it stops at `FFFF`.
 
-`IN`, `OUT` and `WHO IO` take an 8-bit port. Every board decodes its ports from A0-A7.
+`IN` and `OUT` take an 8-bit port. `WHO IO` and `BREAK IO` take a port of up to 16 bits, `0000` to
+`FFFF`. Most boards decode their ports from A0-A7, so the board at port `10` also answers port
+`3010`. Some boards decode A0-A15, such as the SPUZ at `FC30`-`FC41`. The ports of the CPU 86/87
+and CPU 286 cards themselves are not on the bus. `WHO IO` names the card for them, with the words
+`its own processor only`.
+
+The monitor does not cut a value to make it fit. An address, a port, a byte or a count that does
+not fit gives an error, and the command changes nothing.
 
 ## Naming a board: `<id>[:<unit>]`
 

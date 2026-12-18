@@ -353,6 +353,10 @@ static const std::vector<CommandDef> kCommands = {
      "the same file at startup and exits with its status. FILE is named from where you\n"
      "launched, and the paths in it are relative to it, as in a DO file.\n"
      "\n"
+     "A LINE THAT FAILS DOES NOT STOP A DO FILE. The lines after it run, as in a\n"
+     "machine's startup list. `-x` and `-s` stop at the first line that fails. A DO\n"
+     "given as an `-x` line fails if any of its lines failed, so `-x` stops after it.\n"
+     "\n"
      "It is a LINE RUNNER, not SIMH's scripting language: no arguments, no IF or GOTO.\n"
      "For conditional or interactive automation, drive a live guest over --mcp.\n"
      "\n"
@@ -549,7 +553,8 @@ static const std::vector<CommandDef> kCommands = {
      "OCTAL and PRN are LISTINGS, not load formats: OCTAL is split-octal addresses\n"
      "and octal bytes, the way the MITS manuals and front panel showed memory; PRN\n"
      "is the DISASM listing -- address, object bytes, mnemonic and any SYMBOLS labels\n"
-     "-- written to a file for reading and marking up. Both follow the console base.\n"
+     "-- written to a file for reading and marking up. OCTAL is always in octal.\n"
+     "PRN uses the console base, so a console in hex gives a listing in hex.\n"
      "LOAD does not read either back: BIN and HEX round-trip, OCTAL and PRN do not.\n"
      "\n"
      "  SAVE out.hex 0-FFF             ; Intel HEX, by its name\n"
@@ -557,9 +562,19 @@ static const std::vector<CommandDef> kCommands = {
      "  SAVE out.oct 100-1FF           ; an octal listing, by its name\n"
      "  SAVE out.prn 100-1FF           ; a disassembly listing, by its name\n"
      "  SAVE out.dat 0-FFF FORMAT=HEX  ; hex, though it is not called .hex"},
-    {"FILL", true, nullptr, "FILL <range> <byte>",
-     "  FILL 0-3FF 00"},
+    {"FILL", true, nullptr, "FILL <range> <byte> [ROM]",
+     "Write <byte> to each address in <range>. FILL writes through the bus, so an\n"
+     "address in ROM does not change. With ROM, FILL burns the byte into ROM, as\n"
+     "MOVE, EDIT and DEPOSIT do. The byte must be 00-FF.\n"
+     "\n"
+     "  FILL 0-3FF 00     ; clear the first 1K\n"
+     "  FILL 0-FF FF ROM  ; burn FF into the ROM at 0"},
     {"SEARCH", true, nullptr, "SEARCH <range> <bytes...>|\"str\"",  // SEA
+     "Find each place in <range> where the pattern starts. The pattern is one or more\n"
+     "bytes (00-FF), or a quoted string, or both. SEARCH prints the address of each\n"
+     "match, then the number of matches. A match must end inside the range. SEARCH\n"
+     "changes nothing.\n"
+     "\n"
      "  SEA 0-FFFF C3\n"
      "  SEA 0-FFFF \"CP/M\""},
     // Memory-to-memory only. A `COMPARE <range> <file>` form was advertised here for a
@@ -568,8 +583,9 @@ static const std::vector<CommandDef> kCommands = {
     // than no help: it sends you looking for the typo in your own command.
     {"COMPARE", true, nullptr, "COMPARE <range> <addr>",  // COM
      "Byte for byte, a <range> against the SAME LENGTH starting at <addr> -- memory to\n"
-     "memory, both in the machine's address space. Every mismatch prints both\n"
-     "addresses and their bytes; then a total. It changes nothing and runs no cycle.\n"
+     "memory, both in the machine's address space. The first 32 mismatches print both\n"
+     "addresses and their bytes; then the total of all of them. It changes nothing and\n"
+     "runs no cycle.\n"
      "\n"
      "  COMPARE 0-FF 200        ; page 0 against page 2\n"
      "  COMPARE 0-FF E000       ; the Disk 1 boot ROM against a copy up at E000"},
@@ -585,7 +601,12 @@ static const std::vector<CommandDef> kCommands = {
      "and no board is poked. Reports contention, and reports PHANTOM*.\n"
      "\n"
      "  WHO 0       ; the Disk 1 boot ROM over the RAM, until the boot turns it off\n"
-     "  WHO IO 10"},
+     "  WHO IO 10\n"
+     "  WHO IO FC40 ; a 16-bit port, for a board that decodes A0-A15\n"
+     "\n"
+     "A port can have 16 bits, 0000-FFFF. Most boards decode the low byte only, so the\n"
+     "board at port 10 also answers 3010. A processor card's own ports are not on the\n"
+     "bus: WHO IO names the card, and says that only its own processor reaches them."},
     // The name is PLURAL, so both spellings work and neither is an alias: BOARD is
     // a prefix of BOARDS, and a prefix is what this table resolves. `BO` too.
     {"BOARDS", true, nullptr, "BOARDS [LIST]|ADD <type> <id> [k=v...]|REMOVE <id>",

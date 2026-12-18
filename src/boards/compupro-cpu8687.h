@@ -51,6 +51,7 @@ public:
     CpuCore* activeCore() override { return core_.get(); }
     std::vector<CoreUnit> cores() override { return {{"8086", core_.get()}}; }
     size_t coreCount() const override { return 1; }
+    bool ownsPort(uint16_t addr, Cycle t) const override { return side_.ownsIo(addr, t); }
     uint8_t peekCodeByte(CpuCore* core, const Bus& bus, uint32_t addr) override;
     void reportAchievedHz(long long hz) override { achievedHz_ = hz; }
     long long achievedHz() const override { return achievedHz_; }

@@ -242,8 +242,9 @@ TYPE is for a line or two. To send a whole file, use PASTE.
 COMPARE <range> <addr>
 ```
 Byte for byte, a <range> against the SAME LENGTH starting at <addr> -- memory to
-memory, both in the machine's address space. Every mismatch prints both
-addresses and their bytes; then a total. It changes nothing and runs no cycle.
+memory, both in the machine's address space. The first 32 mismatches print both
+addresses and their bytes; then the total of all of them. It changes nothing and
+runs no cycle.
 
 ```
 COMPARE 0-FF 200        ; page 0 against page 2
@@ -370,11 +371,15 @@ ends the halt. DUMP and DISASM still read memory while it is halted.
 ### FILL — `F[ILL]`
 
 ```
-FILL <range> <byte>
+FILL <range> <byte> [ROM]
 ```
+Write <byte> to each address in <range>. FILL writes through the bus, so an
+address in ROM does not change. With ROM, FILL burns the byte into ROM, as
+MOVE, EDIT and DEPOSIT do. The byte must be 00-FF.
 
 ```
-FILL 0-3FF 00
+FILL 0-3FF 00     ; clear the first 1K
+FILL 0-FF FF ROM  ; burn FF into the ROM at 0
 ```
 
 
@@ -531,7 +536,8 @@ binary. FORMAT= says it outright when the name would guess wrong, and wins.
 OCTAL and PRN are LISTINGS, not load formats: OCTAL is split-octal addresses
 and octal bytes, the way the MITS manuals and front panel showed memory; PRN
 is the DISASM listing -- address, object bytes, mnemonic and any SYMBOLS labels
--- written to a file for reading and marking up. Both follow the console base.
+-- written to a file for reading and marking up. OCTAL is always in octal.
+PRN uses the console base, so a console in hex gives a listing in hex.
 LOAD does not read either back: BIN and HEX round-trip, OCTAL and PRN do not.
 
 ```
@@ -548,6 +554,10 @@ SAVE out.dat 0-FFF FORMAT=HEX  ; hex, though it is not called .hex
 ```
 SEARCH <range> <bytes...>|"str"
 ```
+Find each place in <range> where the pattern starts. The pattern is one or more
+bytes (00-FF), or a quoted string, or both. SEARCH prints the address of each
+match, then the number of matches. A match must end inside the range. SEARCH
+changes nothing.
 
 ```
 SEA 0-FFFF C3
@@ -799,7 +809,12 @@ and no board is poked. Reports contention, and reports PHANTOM*.
 ```
 WHO 0       ; the Disk 1 boot ROM over the RAM, until the boot turns it off
 WHO IO 10
+WHO IO FC40 ; a 16-bit port, for a board that decodes A0-A15
 ```
+
+A port can have 16 bits, 0000-FFFF. Most boards decode the low byte only, so the
+board at port 10 also answers 3010. A processor card's own ports are not on the
+bus: WHO IO names the card, and says that only its own processor reaches them.
 
 ## Configuring the machine
 
@@ -1074,6 +1089,10 @@ to pick its own base -- `MACHINE default` then MOUNT/RUN, or `MACHINE none` then
 BOARDS ADD to build one from scratch. On the command line, `pascal100 -s FILE` runs
 the same file at startup and exits with its status. FILE is named from where you
 launched, and the paths in it are relative to it, as in a DO file.
+
+A LINE THAT FAILS DOES NOT STOP A DO FILE. The lines after it run, as in a
+machine's startup list. `-x` and `-s` stop at the first line that fails. A DO
+given as an `-x` line fails if any of its lines failed, so `-x` stops after it.
 
 It is a LINE RUNNER, not SIMH's scripting language: no arguments, no IF or GOTO.
 For conditional or interactive automation, drive a live guest over --mcp.
