@@ -415,6 +415,7 @@ EOF
 # The examples, from the DIR table.
 # ---------------------------------------------------------------------------
 missing=""
+nomedia=""
 
 # POSIX classes, not \t: BSD sed does not read `\t` as a tab, it reads it as the LETTER t --
 # so `[ \t]*` happily ate the leading "t" of "tapes/..." and then complained that
@@ -484,14 +485,29 @@ while IFS='|' read -r dest src; do
   examples/*)
     if [ "$image" = no ] &&
        ! ls "$pkg/$dest"/*.hex "$pkg/$dest"/*.HEX 2>/dev/null | head -1 | grep -q .; then
-      echo "  !! $dest has a machine file and NO MEDIA" >&2
-      missing="$missing $dest"
+      nomedia="$nomedia $dest"    # decided after the loop, when every directory is in place
     fi
     ;;
   esac
 done <<EOF
 $DIRS
 EOF
+
+# AN EXAMPLE MAY USE THE DISK OF ANOTHER ONE. examples/cadzilla86 is the cpm86 machine with one
+# more board, and it mounts ../cpm86/cpm86-11.dsk, so it has no second copy of the disk. That is
+# not missing media, but only if the disk is in THIS package: each file that its machine files
+# mount must be there. A machine file that mounts nothing does not pass.
+mounts_are_packed() {
+  _mounts=$(sed -n 's/^[[:blank:]]*mount[[:blank:]]*=[[:blank:]]*"\([^"]*\)".*$/\1/p' "$pkg/$1"/*.toml 2>/dev/null)
+  [ -n "$_mounts" ] || return 1
+  printf '%s\n' "$_mounts" | while IFS= read -r _m; do [ -f "$pkg/$1/$_m" ] || exit 1; done
+}
+for dest in $nomedia; do
+  if ! mounts_are_packed "$dest"; then
+    echo "  !! $dest has a machine file and NO MEDIA" >&2
+    missing="$missing $dest"
+  fi
+done
 
 # EVERY shipped example's media is TRACKED (.gitignore names each one), so an empty example
 # directory is not "you have not fetched the optional images yet" -- it is a file that should
