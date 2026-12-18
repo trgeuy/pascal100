@@ -253,8 +253,10 @@ block and one line, `release-worker: OK` or `release-worker: FAIL at step N`. Th
    On a Mac, with the four signing options, which sign and notarize the package (§4.3). CHECK
    the `macos-sign: SIGNED` line. A Mac with no signing values in `distribution.conf` STOPs
    before step 1.
-7. **Prove the manual against the archive** — `tools/verify-package.sh <archive>`, which
-   extracts it outside the repo and runs the manual's own `$ pascal100 …` commands. On a Mac,
+7. **Prove the archive** — `tools/verify-package.sh --release <archive>`, which extracts it
+   outside the repo and runs the manual's own `$ pascal100 …` commands. It also checks the
+   program: the exact `--version`, the `video` row (SDL3, windowed), the libraries that it needs
+   (`otool -L`, `ldd`, `dumpbin`), `minos 11.0` on macOS, and glibc 2.35 or older on Linux. On a Mac,
    with `--require-notarized`, which also proves that Gatekeeper accepts the program and that
    it starts with the quarantine mark on it.
 8. **Deliver** — `scp` the archive to the coordinator's `dist/`.
