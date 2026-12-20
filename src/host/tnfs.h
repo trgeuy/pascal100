@@ -19,7 +19,8 @@
 // SCOPE: slurp-sized single-file images (floppies, tapes, hard-sector, 88-HDSK). A
 // multi-hundred-megabyte CF/SD card (the lazy CardImage model) is deliberately NOT
 // served this way -- a network round trip per sector inside a bus cycle would stall
-// emulated time. openHostMedia refuses those before they reach here.
+// emulated time. Over TNFS a file is always one image at its own length, whatever its
+// name; a `.geo` beside it is not read.
 
 #include "host/media.h"
 #include "platform/socket.h"
