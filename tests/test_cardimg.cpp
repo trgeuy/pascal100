@@ -238,7 +238,7 @@ void test_cardimg() {
               "a missing image is not a card");
     }
 
-    SECTION("cardimg: openHostMedia routes sidecar cards, bare .img, and plain files");
+    SECTION("cardimg: openHostMedia decides by the sidecar, not by the extension");
     {
         std::string err;
 
@@ -247,12 +247,12 @@ void test_cardimg() {
         auto     card = openHostMedia(img.string(), false, err);
         CHECK(card != nullptr && card->size() == 2048, "an image + sidecar resolves to a card");
 
-        // A `.img` with NO sidecar -> a hard error (a card needs its geometry), NOT a plain
-        // image at the wrong size.
+        // A `.img` with NO sidecar -> a plain file at its own length: a floppy image is often
+        // named `.img` (altairsim #1007).
         fs::path bare = testRoot() / "bare.img";
         { std::ofstream f(bare, std::ios::binary); for (int i = 0; i < 16; ++i) f.put((char)i); }
         auto barem = openHostMedia(bare.string(), false, err);
-        CHECK(barem == nullptr && !err.empty(), "a .img without a .geo is refused, with a message");
+        CHECK(barem != nullptr && barem->size() == 16, "a .img without a .geo is a plain file");
 
         // Mounting the sidecar itself -> a helpful error, not a nonsense card.
         fs::path geo = testRoot() / "resolve.geo";

@@ -34,8 +34,8 @@
 //
 // This is a MediaFile sibling of HostFile/MemoryMedia, paralleling DiskImage. It reaches the
 // program through openHostMedia() (below), the resolver both mains install: a file WITH a
-// sibling `.geo` becomes a CardImage; a `.img` file WITHOUT one is an error (a card needs its
-// geometry); every other file falls through to a plain HostFile (floppies, tapes, ...).
+// sibling `.geo` becomes a CardImage; every other file is a plain HostFile (floppies, tapes,
+// ...), whatever its extension.
 
 #include "host/media.h"
 
@@ -87,10 +87,10 @@ private:
 };
 
 // The resolver both mains install (src/main.cpp, tests/main.cpp). A file that has a sibling
-// `.geo` descriptor becomes a CardImage; a `.img` file with no sidecar is an error (a card
-// image is meaningless without its declared geometry); anything else falls through to
-// openHostFile() -- a plain single-file image (floppies, tapes, ...). This is the one place
-// that decides a mounted path is a lazy card rather than a whole-file image.
+// `.geo` descriptor becomes a CardImage; anything else falls through to openHostFile() -- a
+// plain single-file image (floppies, tapes, ...). This is the one place that decides a mounted
+// path is a lazy card rather than a whole-file image. It decides by the sidecar and never by
+// the extension: a floppy image is often named `.img` (altairsim #1007).
 std::unique_ptr<MediaFile> openHostMedia(const std::string& path, bool readOnly,
                                          std::string& err);
 

@@ -17,6 +17,7 @@
 #include "core/machine.h"
 #include "cpu/cpu.h"
 #include "host/console.h"
+#include "host/cardimg.h"
 #include "host/display_null.h"
 #include "host/endpoint.h"
 #include "host/media.h"
@@ -2686,6 +2687,51 @@ void test_cli() {
         CHECK(std::filesystem::exists(tmp, ec),
               "a pre-existing file that fails to mount is the operator's -- NOT removed");
         std::filesystem::remove(tmp, ec);
+    }
+
+    // THE SIDECAR DECIDES WHAT IS A CARD, NOT THE FILE NAME (altairsim #1007). Every `.img`
+    // was taken for a flash card: a floppy named `.img` would not mount ("needs a sidecar
+    // geometry"), and CREATE asked it for a card size ("no size: give format=").
+    SECTION("cli: a floppy named .img mounts and is created with no .geo");
+    {
+        namespace fs = std::filesystem;
+        setMediaResolver(openHostMedia);  // the real resolver: a board test may have left a stub
+        const fs::path dir = fs::temp_directory_path() / "pascal100_img_floppy_test";
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir);
+        {
+            Machine mImg;
+            Monitor monImg(mImg);
+            auto    runImg = [&](const std::string& line) {
+                std::ostringstream o;
+                monImg.exec(line, o);
+                return o.str();
+            };
+            auto mount = [&](const char* unit, const char* name, const char* rest) {
+                return runImg(std::string("MOUNT ") + unit + " \"" + (dir / name).string() + "\"" + rest);
+            };
+            runImg("BOARDS ADD disk1 fd0");
+
+            // An 8" SSSD image (77 x 26 x 128) named .img.
+            { std::ofstream(dir / "eight.img", std::ios::binary) << std::string(256256, '\0'); }
+            std::string o = mount("fd0:drive0", "eight.img", "");
+            CHECK(o.find(": mounted ") != std::string::npos, ("a .img floppy mounts: " + o).c_str());
+
+            // A blank floppy named .img: one empty file, no .geo.
+            o = mount("fd0:drive1", "blank.img", " CREATE media=8ss");
+            CHECK(o.find(": mounted ") != std::string::npos, ("CREATE a .img floppy: " + o).c_str());
+            CHECK(fs::exists(dir / "blank.img") && !fs::exists(dir / "blank.geo"),
+                  "CREATE on a floppy makes one file, with no .geo");
+
+            // A card key still makes a card. The Disk 1 refuses its size, and both files go.
+            runImg("UNMOUNT fd0:drive1");
+            o = mount("fd0:drive1", "card.img", " CREATE format=dualsd");
+            CHECK(o.find(": mounted ") == std::string::npos, ("the Disk 1 refuses a card: " + o).c_str());
+            CHECK(!fs::exists(dir / "card.img") && !fs::exists(dir / "card.geo"),
+                  "...and the card CREATE made is removed, image and .geo");
+        }
+        fs::remove_all(dir, ec);
     }
 
     // `media` AT MOUNT GOES IN WITH THE DISK (#777). It was applied after the mount, as a unit
