@@ -47,6 +47,7 @@ public:
 
     // ---- the bus ----
     bool    decodes(const BusCycle& c) const override;
+    bool    decodesIoHigh(uint8_t port) const override;
     uint8_t read(const BusCycle& c) override;
     void    write(const BusCycle& c) override;
 
@@ -157,7 +158,17 @@ private:
 
     uint8_t base_ = 0xB0;             // two ports: BA+0 command/status, BA+1 data
 
-    std::string hostdir_;             // "" = the shell's working directory
+    // `decode16`: ALSO REQUIRE A8-A15 = 00 (IEEE 696 16-bit I/O address, 2.2.2.4). Off,
+    // the card reads A0-A7 only, like the period cards, and answers BA at every high
+    // byte -- which puts it on top of a board that decodes all 16 bits: the mono PC
+    // Video's 03B0/03B1 (board select, address flip) are BA = B0 with A8-A15 = 03.
+    // On, it answers 00B0/00B1 only. That is right for an 8086 or 80286 guest: `IN
+    // AL,0B0H` drives A8-A15 to 00 (the CP/M-86 R.CMD, W.CMD, HDIR.CMD). It is WRONG for
+    // an 8080 or Z80 guest, whose IN/OUT n put the port number or A on A8-A15 -- R.COM
+    // would no longer find the card. So it is off by default.
+    bool decode16_ = false;
+
+    std::string hostdir_;            // "" = the shell's working directory
 
     // WHAT `hostdir_` IS RELATIVE TO, PINNED WHEN IT WAS WRITTEN -- and it has to be
     // pinned, because by the time we open it the answer is gone.

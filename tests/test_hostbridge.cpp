@@ -151,6 +151,35 @@ void test_hostbridge() {
         CHECK(!decodes(Cycle::IoRead, 0x30), "and it is NOT at 0x30 -- that is a floppy controller");
     }
 
+    // decode16 (hostbridge.h): the card also requires A8-A15 = 00, so it stops answering
+    // the mono PC Video's 03B0/03B1. Driven through the BUS, with setVerify(true) on (the
+    // Rig), so the cache, the exact path and decodesIoHigh() must all agree.
+    SECTION("hostbridge: decode16 answers 00B0/00B1 only, and is off by default");
+    {
+        Rig         r;
+        std::string err;
+        // The status register reads bits 5-7 ZERO, so anything but FF is the card.
+        auto card = [&](uint16_t addr) { return r.m.bus.ioRead(addr) != 0xFF; };
+
+        CHECK(card(0x00B0) && card(0x00B1), "off: 00B0 and 00B1");
+        CHECK(card(0x03B0) && card(0xB0B0), "off: A8-A15 do not matter (03B0, the 8080's B0B0)");
+
+        CHECK(setProperty(*r.hb, "decode16", "true", err), ("SET decode16=true: " + err).c_str());
+        CHECK(card(0x00B0) && card(0x00B1), "on: 00B0 and 00B1, what an 8086 IN AL,0B0H drives");
+        CHECK(!card(0x03B0) && !card(0x03B1), "on: not 03B0/03B1 (the mono PC Video's ports)");
+        CHECK(!card(0xB0B0), "on: not B0B0 either -- an 8080 R.COM no longer finds the card");
+        CHECK(r.hb->decodesIoHigh(0xB0) && r.hb->decodesIoHigh(0xB1) && !r.hb->decodesIoHigh(0xB2),
+              "on: it tells the bus that A8-A15 matter on its two ports");
+
+        r.m.bus.ioWrite(0x00B0, (uint8_t)Cmd::Ident);  // a whole IDENT through the bus
+        std::string id;
+        for (uint8_t b; (b = r.m.bus.ioRead(0x00B1)) != 0 && id.size() < 64;) id += (char)b;
+        CHECK(id == HostBridgeBoard::kIdent, ("on: IDENT through 00B0/00B1: " + id).c_str());
+
+        CHECK(setProperty(*r.hb, "decode16", "false", err), "SET decode16=false");
+        CHECK(card(0x03B0) && !r.hb->decodesIoHigh(0xB0), "off again: 03B0 answers at once");
+    }
+
     SECTION("hostbridge: bits 5-7 of the status register read ZERO");
     {
         // Load-bearing. An IN from a port no card decodes floats to 0xFF, so a guest

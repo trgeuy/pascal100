@@ -19,7 +19,14 @@ bool HostBridgeBoard::decodes(const BusCycle& c) const {
     if (!enabled_) return false;
     if (c.type != Cycle::IoRead && c.type != Cycle::IoWrite) return false;
     uint8_t p = c.port();
-    return p == base_ || p == (uint8_t)(base_ + 1);
+    if (p != base_ && p != (uint8_t)(base_ + 1)) return false;
+    return !decode16_ || (c.addr >> 8) == 0;  // decode16: A8-A15 must be 00 (hostbridge.h)
+}
+
+// With decode16 the answer depends on A8-A15, so the bus must give us the whole address
+// on our two low bytes (board.h). Without it, A0-A7 is the whole answer.
+bool HostBridgeBoard::decodesIoHigh(uint8_t port) const {
+    return decode16_ && (port == base_ || port == (uint8_t)(base_ + 1));
 }
 
 uint8_t HostBridgeBoard::read(const BusCycle& c) {
@@ -538,6 +545,20 @@ std::vector<Property> HostBridgeBoard::properties() {
     }
     {
         Property x;
+        x.name = "decode16";
+        x.help = "Also require A8-A15 = 00 (a 16-bit port address). For an 8086/80286 "
+                 "guest beside a board that decodes 16 bits (PC Video at 03B0); an 8080 or "
+                 "Z80 guest's R/W/HDIR no longer find the card";
+        x.kind = Kind::Bool;
+        x.get  = [this] { return Value::ofBool(decode16_); };
+        x.set  = [this](const Value& v, std::string&) {
+            decode16_ = v.b();
+            return true;  // setProperty() calls configChanged(): the bus re-reads the decode
+        };
+        p.push_back(std::move(x));
+    }
+    {
+        Property x;
         x.name = "hostdir";
         x.help = "The sandbox root. Guest names resolve here and CANNOT escape it. "
                  "Empty = the shell's working directory";
@@ -598,10 +619,13 @@ std::vector<Property> HostBridgeBoard::properties() {
 }
 
 std::vector<MapEntry> HostBridgeBoard::ioMap() const {
+    // With decode16 the ports are 00BA and 00BA+1 only. The map prints a port below 0100
+    // with two digits either way, so the note says so.
+    const std::string only = decode16_ ? " (A8-A15 = 00 only)" : "";
     return {
-        {base_, base_, "r/w", "Host Bridge: command / status"},
+        {base_, base_, "r/w", "Host Bridge: command / status" + only},
         {(uint8_t)(base_ + 1), (uint8_t)(base_ + 1), "r/w",
-         "Host Bridge: data -- file names, file bytes, directory names"},
+         "Host Bridge: data -- file names, file bytes, directory names" + only},
     };
 }
 

@@ -1009,6 +1009,15 @@ void test_ieee696() {
               ("the clash above port FF is found: " + hi.show).c_str());
         CHECK(count(hi.mcp, "\"port\":") == 4 && count(hi.mcp, "\"port\":944") == 2,
               ("MCP: the full port, 03B0 = 944, IN and OUT: " + hi.mcp).c_str());
+
+        // The same pair with the host bridge's decode16 (the CDOS 8-16 machines): the bridge
+        // answers 00B0/00B1 only, and nothing fights.
+        Seen d16 = check("[[board]]\ntype = \"hostbridge\"\nid = \"hb0\"\nport = B0\nhostdir = \"\"\n"
+                         "decode16 = true\n"
+                         "[[board]]\ntype = \"pcvideo\"\nid = \"pcv0\"\nmonitor = \"mono\"\n"
+                         "memory = 0B0000\nports = 03B0\n");
+        CHECK(d16.show == "  none.\n", ("decode16 ends the clash: " + d16.show).c_str());
+        CHECK(count(d16.mcp, "\"port\":") == 0, "MCP: no port entry");
     }
 
     SECTION("every board type");
