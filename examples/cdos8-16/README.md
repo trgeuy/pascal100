@@ -417,6 +417,11 @@ floppy controller at `C0`, a Disk 3 hard disk controller with a Quantum Q540, tw
 (Z80 with 256K), a PC Video, the host bridge at `B0`, and 944K of RAM. The RAM has two holes:
 the screen RAM of the PC Video, and `0E0000`-`0EFFFF`, where the SPUZ shows its own memory.
 
+The host bridge has `decode16 = true`: it answers only `00B0` and `00B1`. The PC Video decodes all
+16 bits of a port, and without this setting the bridge also answers its monochrome ports `03B0`
+and `03B1`. `R`, `W` and `HDIR` are 8086 programs, and they use `00B0`. The 8080 and Z80 versions
+(`R.COM`, `W.COM`, `HDIR.COM`) do not find the bridge with this setting (`docs/boards/hostbridge.md`).
+
 **How it boots.** The Disk 1A boot ROM (routine 5) reads the loader from the hard disk. The
 loader reads `CCPM.SYS` from `A:` and starts the system. `AUTO.BAT` then runs `SPZ` and the print
 manager.

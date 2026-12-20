@@ -66,11 +66,15 @@ interrupt = "vi1"
   mount = "cdos816-mono.dsk"
 
 # THE HOST BRIDGE at B0, for R, W and HDIR on A:. hostdir "" = the folder you started pascal100 in.
+# decode16: the bridge answers 00B0-00B1 only. The PC Video decodes all 16 bits, and its mono
+# ports 03B0-03B1 (board select, address flip) have the same low byte. R.CMD, W.CMD and HDIR.CMD
+# use IN/OUT 0B0H, which an 8086 or 80286 sends with A8-A15 = 00.
 [[board]]
-type    = "hostbridge"
-id      = "hb0"
-port    = B0
-hostdir = ""
+type     = "hostbridge"
+id       = "hb0"
+port     = B0
+hostdir  = ""
+decode16 = true
 
 # TWO INTERFACER 4s (users 0-3 and 4-7) and an INTERFACER 3 (users 8-15), as the XIOS tables
 # expect (README.md, "Consoles and printers"):

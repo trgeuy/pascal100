@@ -905,6 +905,7 @@ Host Bridge: guest <-> host file transfer, sandboxed. OUR OWN BOARD, not a perio
 | Key | Kind | Default | Legal | Meaning |
 |---|---|---|---|---|
 | `port` | int | `0xB0` | `0x0` .. `0xFE` | Base port. Two ports: BASE+0 command/status, BASE+1 data |
+| `decode16` | bool | `false` | `true` \| `false` | Also require A8-A15 = 00 (a 16-bit port address). For an 8086/80286 guest beside a board that decodes 16 bits (PC Video at 03B0); an 8080 or Z80 guest's R/W/HDIR no longer find the card |
 | `hostdir` | string |  | text | The sandbox root. Guest names resolve here and CANNOT escape it. Empty = the shell's working directory |
 | `hostdir_root` | string | — | — | LIVE: the sandbox root as RESOLVED -- the actual directory the guest is fenced into. Show-only; `hostdir` is what was written. **(show-only — not a key you may set)** |
 | `readonly` | bool | `false` | `true` \| `false` | Refuse OPEN_WRITE and DELETE -- the guest may read the host, not change it |

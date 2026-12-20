@@ -29,6 +29,17 @@ A0-A7 88-HDSK  C0 PMMI        F8-FC Tarbell       FE 88-VI/RTC     FF front pane
 
 If you move the card with `SET hb0 PORT=..`, **reassemble the utilities** — the port is an `EQU` in each `.ASM`. They deliberately do not scan the bus for the bridge: a blind `IN` across 256 ports of an unknown machine would take a byte out of a UART's receive register and step a floppy controller's head on the way past.
 
+### A8-A15 and `decode16`
+
+By default the card decodes A0-A7 only, as the period cards do. It answers `B0` at every value of A8-A15. A board that decodes all 16 bits of a port can then share a port with the bridge. The CompuPro **PC Video** does this: its monochrome ports `03B0` (board select) and `03B1` (address flip) have the low byte `B0` and `B1`. `SHOW BUS CONTENTION` shows the clash:
+
+```
+  port 03B0 IN  driven by hb0 pcv0
+  port 03B0 OUT driven by hb0 pcv0
+```
+
+`decode16 = true` makes the card also require A8-A15 = `00`. It then answers `00B0` and `00B1` only. Use it only on a machine where every guest that uses the bridge is an **8086 or 80286**: `IN AL,0B0H` and `OUT 0B0H,AL` in `R.CMD`, `W.CMD` and `HDIR.CMD` put `00` on A8-A15. Do not use it with an 8080, 8085 or Z80 guest. Their `IN` and `OUT` put the port number or the A register on A8-A15, and `R.COM`, `W.COM` and `HDIR.COM` then say `no hostbridge board at port B0H`. The Concurrent DOS 8-16 machines (`examples/cdos8-16/`) set `decode16 = true`.
+
 ## Registers
 
 | Addr | OUT | IN |
@@ -120,6 +131,7 @@ The other direction is `R`'s job. A host name that comes back off a wildcard mat
 | Property | Default | Notes |
 |---|---|---|
 | `port` | `B0` | Base address, 2 ports. Radix 16 — it is on the wire. |
+| `decode16` | `false` | Also require A8-A15 = `00`. For 8086/80286 guests only; see *A8-A15 and `decode16`* |
 | `hostdir` | `""` | The sandbox root. **Empty means the directory you ran `altairsim` from.** |
 | `readonly` | `off` | Refuse `OPEN_WRITE` and `DELETE` — a one-way street, out of the host only |
 
