@@ -126,20 +126,38 @@ second Interfacer 1 to the `default` machine, which already has one at the same 
 pascal100> BOARDS ADD interfacer1 if2
 if2: interfacer1 added
 pascal100> SHOW BUS CONTENTION
+  port 00 IN  driven by if1 if2
   port 00 OUT driven by if1 if2
+  port 01 IN  driven by if1 if2
   port 01 OUT driven by if1 if2
+  port 02 IN  driven by if1 if2
   port 02 OUT driven by if1 if2
+  port 03 IN  driven by if1 if2
   port 03 OUT driven by if1 if2
 ```
 
-The output names each port and both boards. You can build a machine that does not work, on
-purpose, because a wrong setup is part of developing hardware. The program shows you what is
-wrong.
+The output names each port, the direction and both boards. If one board answers only `IN` and the
+other answers only `OUT`, the two boards can share a port, and the command does not list it.
+
+Some boards also decode A8-A15 of the port address, for example the PC Video at `03D0` and the
+SPUZ at `FC30`. The command checks all 256 high bytes of such a port, and shows the port with
+four digits. A board that decodes A0-A7 only answers at every high byte, so a host bridge at
+`B0` and a monochrome PC Video at `03B0` give `port 03B0 IN  driven by hb0 pcv0`.
+
+You can build a machine that does not work, on purpose, because a wrong setup is part of
+developing hardware. The program shows you what is wrong.
 
 A few boards are made to share ports. Up to eight CompuPro **M-Drive/H** boards sit at the same
 two ports: each board takes every write, and only one board drives a read. The simulator knows
 this, so two M-Drive/H boards at the same ports are not contention. Another type of board at
-those ports still is.
+those ports still is. Two boards that drive different data lines of one `IN` are not contention
+either: the two Interfacer 4 boards of one group of eight users each put half of the interrupt
+status on the bus.
+
+The check uses the boards' state at the time of the command. A board that drives a read only
+when it is selected, such as the M-Drive/H, shows contention on `IN` only while it is selected.
+The MCP tool `bus_contention` gives the same ports, as entries with `port` and a `cycle` of `in`
+or `out`.
 
 ## The boards
 

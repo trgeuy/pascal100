@@ -509,6 +509,24 @@ public:
     // phantomed out does not appear, which is why a shadow is not contention.
     std::vector<Board*> respondersTo(const BusCycle& c) const;
 
+    // EVERY I/O PORT WHERE TWO BOARDS FIGHT, in each direction (pascal100 #59, from
+    // altairsim #1013). The same rules the live cycles apply, so SHOW BUS CONTENTION and the
+    // MCP tool bus_contention report what a running guest would hit:
+    //   - OUT: two or more decoders, unless every one shares the port by design
+    //     (Board::sharesPort, sharedWrite() below);
+    //   - IN: two or more decoders whose drivesBits() overlap (ioReadExact). Disjoint
+    //     drivers (the Interfacer 4 pair) are not contention. drivesBits() can follow a
+    //     board's state (the M-Drive/H select), so the answer is the one for NOW.
+    // A low byte that some board decodes with A8-A15 (Board::decodesIoHigh) is checked for
+    // all 256 high bytes; one set of boards is reported once per direction, at the first
+    // high byte where it fights. `port` is the full 16-bit address of that cycle.
+    struct PortClash {
+        uint16_t            port;
+        Cycle               type;  // IoRead or IoWrite
+        std::vector<Board*> who;
+    };
+    std::vector<PortClash> portContention() const;
+
     void setContentionPolicy(Contention p) { policy_ = p; }
     Contention contentionPolicy() const { return policy_; }
 

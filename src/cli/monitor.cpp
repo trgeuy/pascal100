@@ -3070,22 +3070,15 @@ void Monitor::showBus(const std::vector<std::string>& a, std::ostream& out) {
                 break;
             }
         }
-        for (uint32_t P = 0; P <= 0xFF; ++P) {
-            BusCycle c;
-            c.type = Cycle::IoWrite;
-            c.addr = (uint16_t)P;
-            auto who = m_.bus.respondersTo(c);
-            // Boards built to share a port (Board::sharesPort, DESIGN.md 4.6) all take the
-            // write by design: not contention, the same rule the live bus applies.
-            bool shared = who.size() > 1;
-            for (auto* b : who) shared = shared && b->sharesPort(c);
-            if (who.size() > 1 && !shared) {
-                std::string ids;
-                for (auto* b : who) ids += " " + b->id;
-                std::snprintf(buf, sizeof buf, "  port %s OUT driven by%s", fmtByte((uint8_t)P).c_str(), ids.c_str());
-                out << buf << "\n";
-                ++found;
-            }
+        // Both directions, with the live bus's rules for each (Bus::portContention): a board
+        // may answer IN without OUT, or OUT without IN (#59, altairsim #1013).
+        for (const auto& k : m_.bus.portContention()) {
+            std::string ids;
+            for (auto* b : k.who) ids += " " + b->id;
+            std::snprintf(buf, sizeof buf, "  port %s %-3s driven by%s", fmtPort(k.port).c_str(),
+                          k.type == Cycle::IoRead ? "IN" : "OUT", ids.c_str());
+            out << buf << "\n";
+            ++found;
         }
         if (!found) out << "  none.\n";
         return;

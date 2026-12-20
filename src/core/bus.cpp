@@ -66,6 +66,45 @@ std::vector<Board*> Bus::respondersTo(const BusCycle& in) const {
     return decoders(c);
 }
 
+std::vector<Bus::PortClash> Bus::portContention() const {
+    std::vector<PortClash> out;
+    for (int p = 0; p < 256; ++p) {
+        bool high = false;
+        for (Board* b : boards_)
+            if (b->decodesIoHigh((uint8_t)p)) {
+                high = true;
+                break;
+            }
+        const int lastHi = high ? 0xFF : 0;
+        for (Cycle t : {Cycle::IoRead, Cycle::IoWrite}) {
+            std::vector<std::vector<Board*>> seen;  // one report per set of boards
+            for (int hi = 0; hi <= lastHi; ++hi) {
+                BusCycle c{t, (uint16_t)((hi << 8) | p), 0, false};
+                std::vector<Board*> who = respondersTo(c);
+                if (who.size() < 2) continue;
+                bool clash = false;
+                if (t == Cycle::IoWrite) {
+                    clash = !sharedWrite(c, who);
+                } else {
+                    uint8_t all = 0;  // overlapping drivers, as ioReadExact() decides
+                    for (Board* b : who) {
+                        const uint8_t m = b->drivesBits(c);
+                        if (m & all) clash = true;
+                        all |= m;
+                    }
+                }
+                if (!clash) continue;
+                bool dup = false;
+                for (const auto& s : seen) dup = dup || s == who;
+                if (dup) continue;
+                seen.push_back(who);
+                out.push_back(PortClash{c.addr, t, std::move(who)});
+            }
+        }
+    }
+    return out;
+}
+
 uint8_t Bus::peek(uint16_t addr) const {
     // peek is on the instruction flight recorder's hot path -- debug.cpp snapshots
     // three opcode bytes with it for EVERY executed instruction -- so it takes the
