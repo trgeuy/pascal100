@@ -121,7 +121,10 @@ Json toolList() {
                    Json::obj(), {}));
     list.push(tool("bus_io", "The I/O decode map.", Json::obj(), {}));
     list.push(tool("bus_contention",
-                   "Every address two boards BOTH actually drive. A PHANTOM* overlay is not "
+                   "Every address and every I/O port that two boards BOTH actually drive. A memory "
+                   "entry has addr and a cycle of read or write; a port entry has port and a cycle "
+                   "of in or out. Boards that share a port by design (M-Drive/H) and boards that "
+                   "drive different data lines of one IN are not contention. A PHANTOM* overlay is not "
                    "contention and does not appear here -- the shadowed board switches itself "
                    "off, so only one board answers.",
                    Json::obj(), {}));
@@ -1663,6 +1666,16 @@ Json callTool(Machine& m, McpSession& sess, const std::string& name, const Json&
                 j["boards"] = ids;
                 a.push(j);
             }
+        }
+        // Ports, both directions, by the live bus's rules (Bus::portContention, #59).
+        for (const auto& k : m.bus.portContention()) {
+            Json j = Json::obj();
+            j["port"]  = Json((long long)k.port);
+            j["cycle"] = Json(k.type == Cycle::IoRead ? "in" : "out");
+            Json ids   = Json::arr();
+            for (auto* b : k.who) ids.push(Json(b->id));
+            j["boards"] = ids;
+            a.push(j);
         }
         Json d = Json::obj();
         d["contention"] = a;

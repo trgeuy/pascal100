@@ -936,6 +936,81 @@ void test_ieee696() {
               "MCP bus_contention walks segment 01");
     }
 
+    {
+        // PORT CONTENTION, IN and OUT, by the live bus's rules (#59, altairsim #1013).
+        // SHOW BUS CONTENTION and MCP bus_contention on one machine file. The MCP checks
+        // count unescaped keys, so they read structuredContent and not the text copy.
+        struct Seen {
+            std::string show, mcp;
+        };
+        auto check = [](const std::string& boards) {
+            Machine     m;
+            std::string err;
+            Seen        s;
+            CHECK(loadTomlText("[machine]\nname = \"t\"\n" + boards, "t", m, err),
+                  ("the machine loads: " + err).c_str());
+            Monitor            mon(m);
+            std::ostringstream o;
+            mon.exec("SHOW BUS CONTENTION", o);
+            s.show = o.str();
+            std::istringstream in(
+                R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})" "\n"
+                R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bus_contention","arguments":{}}})" "\n");
+            std::ostringstream out;
+            runMcp(m, in, out);
+            s.mcp = out.str();
+            return s;
+        };
+        auto count = [](const std::string& h, const std::string& n) {
+            int k = 0;
+            for (size_t p = h.find(n); p != std::string::npos; p = h.find(n, p + 1)) ++k;
+            return k;
+        };
+
+        // Two Interfacer 1s at the same ports: both directions on each port.
+        Seen two = check("[[board]]\ntype = \"interfacer1\"\nid = \"if1\"\n"
+                         "[[board]]\ntype = \"interfacer1\"\nid = \"if2\"\n");
+        CHECK(two.show == "  port 00 IN  driven by if1 if2\n  port 00 OUT driven by if1 if2\n"
+                          "  port 01 IN  driven by if1 if2\n  port 01 OUT driven by if1 if2\n"
+                          "  port 02 IN  driven by if1 if2\n  port 02 OUT driven by if1 if2\n"
+                          "  port 03 IN  driven by if1 if2\n  port 03 OUT driven by if1 if2\n",
+              ("each port has an IN line and an OUT line: " + two.show).c_str());
+        CHECK(count(two.mcp, "\"port\":") == 8 && count(two.mcp, "\"cycle\":\"in\"") == 4 &&
+                  count(two.mcp, "\"cycle\":\"out\"") == 4 &&
+                  count(two.mcp, "[\"if1\",\"if2\"]") == 8,
+              ("MCP: 8 port entries, 4 in and 4 out, each naming both boards: " + two.mcp).c_str());
+
+        // Two M-Drive/H boards strapped to the same cascade: both drive every read. The
+        // writes are shared by design (sharesPort), so only the IN is contention. The old
+        // check looked at OUT only and missed it.
+        Seen mdh = check("[[board]]\ntype = \"mdriveh\"\nid = \"mdh0\"\n"
+                         "[[board]]\ntype = \"mdriveh\"\nid = \"mdh1\"\n");
+        CHECK(mdh.show == "  port C6 IN  driven by mdh0 mdh1\n",
+              ("misstrapped M-Drive/H: the data IN only: " + mdh.show).c_str());
+        CHECK(count(mdh.mcp, "\"port\":") == 1 && count(mdh.mcp, "\"port\":198") == 1 &&
+                  count(mdh.mcp, "\"cycle\":\"in\"") == 1,
+              ("MCP: one entry, IN C6: " + mdh.mcp).c_str());
+
+        // One group of eight users from two Interfacer 4s: they drive different lines of
+        // the shared status read (drivesBits), so nothing fights.
+        Seen grp = check("[[board]]\ntype = \"interfacer4\"\nid = \"lo\"\nusers = \"0-3\"\n"
+                         "[[board]]\ntype = \"interfacer4\"\nid = \"hi\"\nusers = \"4-7\"\n");
+        CHECK(grp.show == "  none.\n", ("two halves of one group: " + grp.show).c_str());
+        CHECK(count(grp.mcp, "\"port\":") == 0, "MCP: no port entry");
+
+        // A board that decodes A8-A15: the mono PC Video at 03B0 and a host bridge at B0,
+        // which reads A0-A7 only. They meet at 03B0-03B1 and nowhere else, and each set
+        // of boards is reported once, with the four-digit port.
+        Seen hi = check("[[board]]\ntype = \"hostbridge\"\nid = \"hb0\"\nport = B0\nhostdir = \"\"\n"
+                        "[[board]]\ntype = \"pcvideo\"\nid = \"pcv0\"\nmonitor = \"mono\"\n"
+                        "memory = 0B0000\nports = 03B0\n");
+        CHECK(hi.show == "  port 03B0 IN  driven by hb0 pcv0\n  port 03B0 OUT driven by hb0 pcv0\n"
+                         "  port 03B1 IN  driven by hb0 pcv0\n  port 03B1 OUT driven by hb0 pcv0\n",
+              ("the clash above port FF is found: " + hi.show).c_str());
+        CHECK(count(hi.mcp, "\"port\":") == 4 && count(hi.mcp, "\"port\":944") == 2,
+              ("MCP: the full port, 03B0 = 944, IN and OUT: " + hi.mcp).c_str());
+    }
+
     SECTION("every board type");
 
     {
