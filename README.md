@@ -166,7 +166,8 @@ production count. I found little about the Pascal-100 online. The Wikipedia page
 [Pascal MicroEngine](https://en.wikipedia.org/wiki/Pascal_MicroEngine) mentions it, but I could not
 find the manual or the installation disks. I scanned my copies and put them on the
 [Internet Archive](https://archive.org/details/cpm-files). Then I started this simulator, a copy of
-my computer, so that other people can use this system too.
+my computer, so that other people can use this system too. A later search found more. See
+[The history of the Digicomp Pascal-100](docs/pascal100-history.md).
 
 The simulator takes its name from the board set that started it. All the other boards in my system
 are CompuPro IEEE 696 boards, so pascal100 became an IEEE 696 version of altairsim, which simulates

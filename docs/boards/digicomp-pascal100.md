@@ -8,9 +8,10 @@ compiler and the linker. The Extended Map and memory protection are not modeled.
 ## The real hardware
 
 The Pascal-100 is a dual-processor S-100 CPU set from Digicomp Research Corporation (Ithaca, NY),
-1981. It is two cards in two adjacent slots, connected by a cable. It has a Z80 and the Western
-Digital Pascal MicroEngine (the WD9000 chip set). The MicroEngine runs UCSD Pascal III.0 P-code
-in its microcode. Only one processor runs at a time. The other is in HOLD.
+announced in 1979 and sold from 1980 ([history](../pascal100-history.md)). It is two cards in two
+adjacent slots, connected by a cable. It has a Z80 and the Western Digital Pascal MicroEngine (the
+WD9000 chip set). The MicroEngine runs UCSD Pascal III.0 P-code in its microcode. Only one processor
+runs at a time. The other is in HOLD.
 
 On reset the Z80 has control, so the board starts as a plain Z80 CPU. The Z80 boots the disk and
 then starts the MicroEngine. When UCSD Pascal runs, the MicroEngine asks the Z80 to do the disk

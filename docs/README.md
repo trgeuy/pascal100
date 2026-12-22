@@ -27,6 +27,7 @@ chapter that is not in `ORDER` is not in the PDF.
 | [`../builds/`](../builds/README.md) | Step-by-step builds from the period disks to a working system, each with a build kit. The first is UCSD Pascal III on the Pascal-100. |
 | [`devguide/`](devguide/README.md) | The Developer Guide: how the machine works inside and how to add a board. It also builds to `pascal100-devguide.pdf`. |
 | [`boards/`](boards/) | One file for each board: the real hardware, the registers, the quirks, and what is not modelled. `_TEMPLATE.md` is the form for a new board. |
+| [`pascal100-history.md`](pascal100-history.md) | The history of the real Pascal-100, and what survives of it. |
 | [`config.md`](config.md) | Why the machine file format has its shape. |
 | [`cli-commands.md`](cli-commands.md) | Why the monitor commands rank and abbreviate as they do. |
 | [`roms.md`](roms.md) | The built-in ROMs. |
