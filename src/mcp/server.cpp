@@ -1360,7 +1360,7 @@ void serviceWindows() {
 }
 
 // The guest is about to run: the windows closed by a close box or by DISPLAY CLOSE open again
-// on their board's next frame (host/display.h, reopenClosed).
+// at once, with their last picture (host/display.h, reopenClosed).
 void reopenWindows() {
     if (Display* d = Monitor::display()) d->reopenClosed();
 }
@@ -1993,7 +1993,7 @@ Json callTool(Machine& m, McpSession& sess, const std::string& name, const Json&
         // Re-arm the unclaimed-port de-dup for this run, as runMachine does for a RUN, so
         // an absent port reported by the last run is reported again by this one (#580).
         m.bus.resetUnclaimedWarnings();
-        reopenWindows();  // a window closed until this run opens on its board's next frame
+        reopenWindows();  // the windows closed until this run open again
 
         // #490: publish a slice-boundary snapshot so `status`, answered out of band by the
         // reader thread, can report on THIS run without ever touching the Machine/CpuCore

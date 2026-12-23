@@ -133,6 +133,7 @@ const struct {
     {"ss1", test_ss1},
     {"hostdir", test_hostdir},
     {"hostbridge", test_hostbridge},
+    {"display_sdl", test_display_sdl},
     {"mcp", test_mcp},
 };
 
