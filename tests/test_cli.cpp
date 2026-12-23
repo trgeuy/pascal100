@@ -168,6 +168,25 @@ void test_cli() {
               "and it says it stopped on a ^C");
     }
 
+    SECTION("RUN counts every instruction of the run, not its last slice");
+    {
+        // LXI B,0; loop: DCX B; MOV A,B; ORA C; JNZ loop; DI; HLT -- the run loop takes 2000
+        // instructions at a time, so this is many slices. The clock gives the T-states.
+        Machine m;
+        Monitor mon(m);
+        std::ostringstream sink, o;
+        mon.exec("BOARDS ADD 8085 cpu0", sink);
+        mon.exec("BOARDS ADD memory mem0", sink);
+        mon.exec("REGION ADD mem0 type=ram at=0 size=1K", sink);
+        mon.exec("SET cpu0 clock_hz=0", sink);
+        mon.exec("DEPOSIT 0 01 00 00 0B 78 B1 C2 03 00 F3 76", sink);
+        const uint64_t t0 = m.clock.now();
+        mon.exec("RUN 0", o);
+        CHECK(o.str().find("\n262147 instructions, " + std::to_string(m.clock.now() - t0) +
+                           " T-states.") != std::string::npos,
+              ("1 + 4 x 65536 + 2 instructions, and the clock's T-states:\n" + o.str()).c_str());
+    }
+
     SECTION("RUN -- a caller waiting on a socket line gets the guest's first byte (#933)");
     {
         // A listening line answers its caller only in pump(), and RUN ran a slice of the

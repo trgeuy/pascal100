@@ -2117,6 +2117,9 @@ void Monitor::runMachine(std::ostream& out, bool stepOver) {
     }
 
     RunResult r;
+    // The whole run's work, for the tally at the end. `r` holds only the last slice.
+    uint64_t totalSteps   = 0;
+    uint64_t totalTStates = 0;
     uint64_t lastWritten = con.written();
     uint64_t lastStarved = con.starved();
     int      quiet       = 0;
@@ -2159,6 +2162,8 @@ void Monitor::runMachine(std::ostream& out, bool stepOver) {
         // the top of this loop and here, and clearing it on entry would erase it unseen.
         // It was cleared once already, at the start of this RUN.
         r = m_.debug.run(2000, false);
+        totalSteps   += r.steps;
+        totalTStates += r.tStates;
 
         // Every board with a line on it gets its slice of wall time, console or no
         // console: a 2SIO wired to a socket is still moving bytes when nobody is
@@ -2382,7 +2387,7 @@ void Monitor::runMachine(std::ostream& out, bool stepOver) {
     if (!stepOver && r.why != StopReason::Attn && r.why != StopReason::InputEnded &&
         r.why != StopReason::WindowClosed) {
         std::snprintf(buf, sizeof buf, "%llu instructions, %llu T-states.",
-                      (unsigned long long)r.steps, (unsigned long long)r.tStates);
+                      (unsigned long long)totalSteps, (unsigned long long)totalTStates);
         out << buf << "\n";
     }
 }
