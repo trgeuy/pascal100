@@ -107,10 +107,22 @@ void SdlDisplay::closeUntilRun() {
     }
 }
 
-// The guest is about to run: the windows closed at the prompt or by DISPLAY CLOSE come back
-// on their board's next frame.
+// The guest is about to run: the windows closed at the prompt or by DISPLAY CLOSE open again
+// now, with the last frame their board drew. A board draws only when its picture changes, so
+// a still picture (a CADzilla drawing) would otherwise leave its window shut. The slot kept
+// the board's surface and palette: destroyWindow() frees only the SDL objects. A window that
+// the operator shut alone while the guest ran has shutByOperator, not this mark.
 void SdlDisplay::reopenClosed() {
-    for (auto& [owner, win] : windows_) win.closedWhileStopped = false;
+    for (auto& [owner, win] : windows_) {
+        if (!win.closedWhileStopped) continue;
+        win.closedWhileStopped = false;
+        win.pendingClose       = false;  // a close request for the window that is already shut
+        if (!win.surface) continue;      // its board never drew: its first frame opens it
+        const Surface& last = *win.surface;
+        if (Surface* s = acquire(owner, win.label, last.width(), last.height(), last.format(),
+                                 win.targetWidthPx))
+            present(owner, s);
+    }
 }
 
 // Close every window and forget every Owner -- CONFIG LOAD replaces the backplane wholesale
@@ -501,6 +513,7 @@ void SdlDisplay::yieldFocus() {
 Surface* SdlDisplay::acquire(Owner owner, const std::string& label, int w, int h, PixelFormat fmt,
                              int targetWidthPx) {
     Window& win = windows_[owner];  // find-or-create this board's window slot
+    win.targetWidthPx = targetWidthPx;
     if (win.shutByOperator || win.closedWhileStopped) return nullptr;  // closed: stays shut
     // The board's name, before the window is built so its first title carries it; retitle a
     // live window if the board ever renames itself (it does not today, so this is usually a no-op).

@@ -793,6 +793,7 @@ add_executable(altair_tests
   tests/test_ss1.cpp
   tests/test_hostdir.cpp
   tests/test_hostbridge.cpp
+  tests/test_display_sdl.cpp
   tests/test_mcp.cpp)
 target_link_libraries(altair_tests PRIVATE altair_core)
 # A couple of sections mount a real committed disk image (the SDOS video boot in

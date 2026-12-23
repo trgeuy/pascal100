@@ -139,6 +139,10 @@ private:
         // while the machine is stopped -- a terminal repaints at the prompt, and without this
         // it popped straight back up -- and RUN opens it again (setRunning(true)).
         bool closedWhileStopped = false;
+
+        // The width the board last asked for (acquire's targetWidthPx), so reopenClosed() can
+        // build the window again at the size the board would ask for.
+        int targetWidthPx = 0;
     };
 
     bool ensureWindow(Window& win, int w, int h, int targetWidthPx);  // lazy: no SDL until 1st frame

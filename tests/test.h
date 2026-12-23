@@ -125,6 +125,7 @@ void test_framedump();
 void test_ss1();
 void test_hostdir();
 void test_hostbridge();
+void test_display_sdl();
 void test_mcp();
 
 // The Developer Guide's worked example (tests/boards/lamp/). Not a shipping
