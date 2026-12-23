@@ -41,6 +41,10 @@ file(WRITE "${work}/host/SRC/DEEP.TXT" "IN A SUBDIRECTORY OF HOSTDIR.${CRLF}")
 file(WRITE "${work}/host/MY-NOTES(2).TXT" "NOTES.${CRLF}")
 file(COPY "${SRC}/tests/acceptance/hostbridge.bin" DESTINATION "${work}/host")
 file(RENAME "${work}/host/hostbridge.bin" "${work}/host/BIN.DAT")   # every byte 00..FF
+# Host text with lone LFs, a CR LF, a lone CR, an added CR that is byte 128, and junk after a ^Z.
+# A committed file, not one made here: file(WRITE) on Windows changes the LFs (hostbridge.cmake).
+file(COPY "${SRC}/tests/acceptance/hostbridge-lf.bin" DESTINATION "${work}/host")
+file(RENAME "${work}/host/hostbridge-lf.bin" "${work}/host/LF.TXT")
 
 # ---- the session ----
 # EACH COMMAND IS TYPED ONLY AFTER THE A> PROMPT IS BACK, over MCP (`run` with `until`). Typing
@@ -125,6 +129,22 @@ cmd("W MIX.* OUT")                      # a wildcard into a host folder
 cmd("W MIX.* NOPE")                     # ...which must exist
 cmd("R ../SECRET.TXT")                  # the sandbox
 cmd("R MY-NOTES(2).TXT")
+# R AND LINE ENDS (altairsim #1043), as in hostbridge.cmake: each file goes back out with B, so
+# the host sees every byte of every record. A86 is text here, as it is for W.CMD.
+cmd("R LF.TXT")                         # text, by extension
+cmd("W LF.TXT LFTXT.OUT B")
+cmd("R LF.TXT LFA.A86")                 # text, by extension: ASM86 source
+cmd("W LFA.A86 LFA.OUT B")
+cmd("R LF.TXT LFB.TXT B")               # B on a text extension: every byte
+cmd("W LFB.TXT LFB.OUT B")
+cmd("R LF.TXT LF.DAT")                  # off the list: binary
+cmd("W LF.DAT LFDAT.OUT B")
+cmd("R LF.TXT LFT.DAT T")               # T on a binary extension: text
+cmd("W LFT.DAT LFT.OUT B")
+cmd("R LF*.TXT B")                      # a wildcard takes the switch too
+cmd("W LF.TXT LFWB.OUT B")
+cmd("R LF.TXT X.TXT Q")                 # a bad switch: an error, and no X.TXT
+cmd("W X.TXT XQ.OUT")
 # A WORD TOO LONG FOR ITS BUFFER IS REFUSED (altairsim #929). R copied each word with no limit,
 # so a long CP/M name ran past its 20-byte buffer into the stack, and R saved a file under a
 # name nobody typed. W stopped at its limit but left the rest of the word, which became the
@@ -275,6 +295,42 @@ same("${SRC}/tests/acceptance/hostbridge.bin" "${work}/host/out/MIX.DAT"
      "`W MIX.* OUT` did not write MIX.DAT byte for byte")
 if(EXISTS "${work}/host/NOPE")
   message(FATAL_ERROR "hostbridge86(${MODE}): `W MIX.* NOPE` created NOPE on the host")
+endif()
+
+# R AND LINE ENDS (altairsim #1043). Text: 134 bytes, then ^Z to 256. Binary: the 136 bytes as
+# they are, then ^Z to 256. The transfer line and the count under it are checked too.
+string(REPEAT "X" 108 xs)
+string(HEX "ONE${CR}\nTWO${CR}\nCR${CR}LONE${CR}\n${xs}${CR}\nEND${CR}\n" lftext)
+string(REPEAT "1a" 122 pad)
+set(lftext "${lftext}${pad}")
+file(READ "${SRC}/tests/acceptance/hostbridge-lf.bin" lfbin HEX)
+string(REPEAT "1a" 120 pad)
+set(lfbin "${lfbin}${pad}")
+foreach(row "LFTXT.OUT|lftext|LF.TXT (text, by extension)|134"
+            "LFA.OUT|lftext|LFA.A86 (text, by extension)|134"
+            "LFB.OUT|lfbin|LFB.TXT|136"
+            "LFDAT.OUT|lfbin|LF.DAT|136"
+            "LFT.OUT|lftext|LFT.DAT|134"
+            "LFWB.OUT|lfbin|LF.TXT|136")
+  string(REPLACE "|" ";" row "${row}")
+  list(GET row 0 f)
+  list(GET row 1 v)
+  list(GET row 2 to)
+  list(GET row 3 n)
+  want("R: LF.TXT -> ${to}\n2 records, ${n} bytes\n" "R did not say how it copied LF.TXT to ${f}")
+  if(NOT EXISTS "${work}/host/${f}")
+    message(FATAL_ERROR "hostbridge86(${MODE}): R made no CP/M file for ${f}.\n"
+                        "  transcript: ${work}/guest.log")
+  endif()
+  file(READ "${work}/host/${f}" got HEX)
+  if(NOT got STREQUAL "${${v}}")
+    message(FATAL_ERROR "hostbridge86(${MODE}): R stored the wrong bytes (${f}).\n"
+                        "  want: ${${v}}\n  got : ${got}")
+  endif()
+endforeach()
+want("R: the switch is B (every byte) or T (CP/M line ends)." "R took a bad switch")
+if(EXISTS "${work}/host/XQ.OUT")
+  message(FATAL_ERROR "hostbridge86(${MODE}): `R LF.TXT X.TXT Q` made X.TXT")
 endif()
 
 # The committed build artifacts.

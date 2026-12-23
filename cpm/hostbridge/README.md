@@ -6,7 +6,7 @@ same (see *The 8086 versions* below).
 
 ```
 HDIR [pattern]                  what is on the host, ls -l style: size, date, name
-R  <hostfile> [cpmfile]         host -> CP/M      R *.ASM     R SRC/FOO.ASM
+R  <hostfile> [cpmfile] [B|T]   host -> CP/M      R *.ASM     R FOO.DAT T
 W  <cpmfile> [hostfile] [B|T]   CP/M -> host      W *.HEX     W FOO.DAT T
 W  <pattern> [hostfolder] [B|T]                   W *.ASM SRC
 ```
@@ -71,7 +71,7 @@ of the chain — and **only one of them runs by default**:
 
 Both tests boot the built-in `default` machine (a CompuPro Disk 1 and CP/M 2.2N) on a scratch
 copy of `tests/media/compupro/CPM22N.DSK`. They erase files that they do not need from the copy
-first, so that the 57 KB of source and what `ASM` makes fit on the disk. A fresh clone runs both.
+first, so that the 65 KB of source and what `ASM` makes fit on the disk. A fresh clone runs both.
 
 Both modes then *use* what they built. So if a `.ASM` and the card ever disagree about the
 protocol, the assembler still succeeds and the *transfer* fails — in the test, not in your

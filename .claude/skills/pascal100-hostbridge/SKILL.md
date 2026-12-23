@@ -14,13 +14,13 @@ tools do not know the disk formats of these machines.
 
 ```
 HDIR [pattern]                   list the host folder: size, date, name
-R <hostfile> [cpmfile]           host -> CP/M
+R <hostfile> [cpmfile] [B|T]     host -> CP/M
 W <cpmfile> [hostfile] [B|T]     CP/M -> host
 ```
 
 ```
 run {input: "HDIR *.ASM\r", until: "\nA>"}
-run {input: "R HELLO.ASM\r", until: "\nA>"}          # prints: R: HELLO.ASM -> HELLO.ASM
+run {input: "R HELLO.ASM\r", until: "\nA>"}          # text, from the extension: LF -> CR LF
 run {input: "W HELLO.COM\r", until: "\nA>"}          # binary, from the extension
 run {input: "W HELLO.PRN\r", until: "\nA>"}          # text, from the extension
 run {input: "W NOTES.DOC NOTES.DOC T\r", until: "\nA>"}   # text, because you said so
@@ -49,8 +49,16 @@ run {input: "W NOTES.DOC NOTES.DOC T\r", until: "\nA>"}   # text, because you sa
 7. **A CP/M name is 8.3.** A folder name does not come across: `R SUB/DEEP.TXT` writes
    `DEEP.TXT`. A second argument sets the CP/M name.
 
-`R` does not change a byte. A text file must have CR/LF line ends before you send it. See
-the `pascal100-cpm-text` skill.
+8. **`R` chooses text or binary in the same way as `W`, from the extension of the CP/M name.**
+   `T` puts a CR before each LF that has no CR, so a host file with LF line ends arrives with
+   CR LF. A CR LF does not change. `T` stops at the first Ctrl-Z. `R` then prints
+   `(text, by extension)` on the transfer line. `B` copies every byte. For a text file with
+   another extension, such as `.BAS`, type `T`: `R PROG.BAS PROG.BAS T`. Never type `T` for a
+   binary file. See the `pascal100-cpm-text` skill.
+9. **The 8086 `R.CMD` and `W.CMD` also take `A86` and `H86` as text.**
+
+`R` before version 1.4 (pascal100 0.6.0 and older) copies every byte and has no `B` or `T`. An
+older disk can still have it: `R` alone at the prompt prints its version.
 
 ## What the errors mean
 

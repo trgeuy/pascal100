@@ -8,13 +8,17 @@ description: Rules for a text file that a CP/M program will read on a pascal100 
 This skill needs the `pascal100` skill, which tells you how to boot a machine and type at it.
 Each rule here was replayed on `examples/cpm22/cpm22-console.toml`.
 
-A file goes into the guest as it is. The host bridge (`R`) and `PASTE` do not change one
-byte. For this reason, the file must be correct for CP/M before you send it.
+The host bridge (`R` 1.4) corrects the line ends of a text file: in text mode it puts a CR
+before each LF that has no CR. It does this for the text extensions `ASM` `MAC` `Z80` `HEX`
+`PRN` `LST` `SYM` `INC` `SUB` `TXT` (the 8086 `R.CMD` also for `A86` and `H86`). It also does it
+for any file when you type `T`: `R PROG.BAS PROG.BAS T`. `PASTE`, and `R` in binary mode, do not
+change one byte. For those, the file must be correct for CP/M before you send it.
 
 ## The rules
 
 1. **End every line with CR/LF.** CP/M programs read CR/LF (`0D 0A`) as the end of a line. A
-   file with LF line ends has no line ends for them.
+   file with LF line ends has no line ends for them. `R` in text mode adds the CRs. A file that
+   you `PASTE`, or that `R` copies in binary mode (`.BAS`, `.DOC`), needs them before you send it.
 2. **Check the line ends after each edit.** Many host editors and edit tools write LF. A file
    that was correct can change when you save it.
 3. **Give the file an 8.3 name in upper case.** CP/M has eight characters for the name and

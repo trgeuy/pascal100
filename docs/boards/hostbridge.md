@@ -158,7 +158,7 @@ So the two answer different questions. `configDir_` answers *where does this pat
 `cpm/hostbridge/{R,W,HDIR}.A86` are the same programs for CP/M-86, CP/M 8-16 and MP/M 8-16 on the CompuPro CPU 8085/88, assembled inside the machine with `ASM86` and `GENCMD` (`docs/manual/file-transfer.md`, *The CPU 8085/88*).
 
 ```
-R  <hostfile> [cpmfile]         host -> CP/M      R *.ASM     R SRC/FOO.ASM
+R  <hostfile> [cpmfile] [B|T]   host -> CP/M      R *.ASM     R FOO.DAT T
 W  <cpmfile> [hostfile] [B|T]   CP/M -> host      W *.HEX     W FOO.DAT T
 W  <pattern> [hostfolder] [B|T]                   W *.ASM SRC
 HDIR [pattern]                  what is on the host
@@ -185,6 +185,17 @@ CP/M stores whole 128-byte records and **keeps no byte count anywhere**, so a fi
 
 **The choice is never silent.** When the extension picked text, the transfer line says so — `W: FOO.HEX -> FOO.HEX (text, by extension)`. With a switch, or for a binary file, the line is what it always was.
 
+### `R`: `B`, `T`, and the CP/M line end
+
+A CP/M program ends a line with CR LF. A host editor often writes LF alone, and `ASM`, `ED` and `MBASIC` then find no line ends. `R` has the same two modes as `W`. When neither is given, `R` also reads the extension of the CP/M name, on the same list. `R x.md NOTES.TXT` is text, because CP/M programs see the CP/M name.
+
+- **`B`**: every byte, as it is. The count is the host file's size.
+- **`T`**: a CR goes before each LF that has no CR before it. A CR LF stays CR LF, so a DOS file is not doubled, and a lone CR is left alone. The first `^Z` ends the copy, as it ends `W T`. A binary file in `T` gets a `0DH` before each `0AH` that has no `0DH` before it, and stops at its first `1AH`.
+
+Both modes fill the last record with `^Z`. The count on the transfer line is the bytes written to CP/M, the CRs that `T` added included and the fill left out. One LF can give two bytes, and the two can fall in different records. For this reason, `R` stores each byte through `PUTB`, which writes a record when 128 bytes are in it. `FLUSH` fills and writes the last record. When the extension chose text, the transfer line ends `(text, by extension)`, as `W`'s does.
+
+The 8086 `R.CMD` does the same, and its list also has `A86` and `H86`, as the list of `W.CMD` does.
+
 ### `W`: a wildcard into a host folder
 
 With a wildcard, a second word is a host folder: `W *.ASM SRC` writes `SRC/FOO.ASM`, as `cp *.asm src` does. Each file keeps its own name, so a folder is the only thing the second word can name. `W` adds the `/` unless the word ends in `/` or `\`. A lone `B` or `T` is still the switch, so a folder with one of these names is typed `B/`. `W *.* OUT T` gives a folder and a switch.
@@ -206,4 +217,4 @@ The CP/M name defaults to the host name uppercased, with characters CP/M cannot 
 
 - `tests/test_hostdir.cpp` — the sandbox, against a **real** filesystem: `../SECRET.TXT`, `../../etc/passwd`, `/etc/passwd`, `\etc\passwd`, `C:\windows`, and a **symlink pointing out** (both a file and a directory) must each fail `0x03` and touch nothing.
 - `tests/test_hostbridge.cpp` — the protocol, against a `MemHostDir` with `bus.setVerify(true)`: `IDENT`; the stream rule; the enumerator surviving a transfer; an unclosed write discarded; both resets; `readonly`; every error code; and `!decodes(0x30)`, *because that is a floppy controller*.
-- `tests/acceptance/hostbridge.cmake` — the whole chain, on a scratch copy of the image, in two modes. `acceptance-hostbridge` `PIP`s the committed `.HEX` in through the console, `LOAD`s each, and round-trips **256 bytes containing every value from `00` to `FF`** — including `00`, `1A` and `FF`, the three a careless transfer mangles. It runs on the **tracked** floppy, so it needs no download. `acceptance-hostbridge-build` (`slow`) instead `PIP`s the three `.ASM` in and assembles them, proving the sources still build the committed artifacts; 57 KB of source needs the 8 MB image, which is not in git, so that one skips without it. Both modes also pin `W`'s choice of mode: a `.TXT` with no switch comes back trimmed, a switch wins over the extension in both directions, and one `W MIX.*` brings back two text files trimmed and a binary whole. Either way the verdict is read off the host's disk, not the terminal: *"2 records"* means the guest counted to two, not that the bytes are right.
+- `tests/acceptance/hostbridge.cmake` — the whole chain, on a scratch copy of the image, in two modes. `acceptance-hostbridge` `PIP`s the committed `.HEX` in through the console, `LOAD`s each, and round-trips **256 bytes containing every value from `00` to `FF`** — including `00`, `1A` and `FF`, the three a careless transfer mangles. It runs on the **tracked** floppy, so it needs no download. `acceptance-hostbridge-build` (`slow`) instead `PIP`s the three `.ASM` in and assembles them, proving the sources still build the committed artifacts; 65 KB of source needs the 8 MB image, which is not in git, so that one skips without it. Both modes copy a fixture into CP/M five ways and check the bytes and the count of each. The fixture has lone LFs, a CR LF, a lone CR, and a `^Z` with junk after it. The five ways are `R` by extension, `B` on a `.TXT`, a `.DAT` by extension, `T` on a `.DAT`, and a wildcard with `B`. One line puts the CR that `R` adds at byte 128, so the LF starts the next record. A bad switch must make no file. (`tests/acceptance/hostbridge86.cmake` does the same for `R.CMD`, and adds an `.A86` by extension.) Both modes also pin `W`'s choice of mode: a `.TXT` with no switch comes back trimmed, a switch wins over the extension in both directions, and one `W MIX.*` brings back two text files trimmed and a binary whole. Either way the verdict is read off the host's disk, not the terminal: *"2 records"* means the guest counted to two, not that the bytes are right.
