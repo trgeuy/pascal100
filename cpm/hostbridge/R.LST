@@ -4,10 +4,10 @@
                         ;-----------------------------------------------------------------------
                         ; R.CMD: copy a file from the host into CP/M. CP/M-86, CP/M 8-16, MP/M 8-16.
                         ;
-                        ;       R <hostfile> [cpmfile]
-                        ;       R <pattern>                     e.g.  R *.ASM     R SRC/*.MAC
+                        ;       R <hostfile> [cpmfile] [B|T]
+                        ;       R <pattern> [B|T]               e.g.  R *.ASM     R SRC/*.MAC
                         ;
-                        ; Part of the Host Bridge. The 8086 version of R.ASM 1.3: the same steps
+                        ; Part of the Host Bridge. The 8086 version of R.ASM 1.4: the same steps
                         ; and the same messages. Assemble it in the machine:
                         ;
                         ;       ASM86 R                 -> R.H86
@@ -18,6 +18,17 @@
                         ; It can change any register except the segment registers and SP. The
                         ; code and the data are in separate segments (the small model); DS points
                         ; at the base page, so the command tail is at DS:0080H.
+                        ;
+                        ; B copies every byte. T is for a host text file: a lone LF becomes
+                        ; CR LF, a CR LF does not change, and the first ^Z ends the copy. With
+                        ; no switch, R looks at the extension of the CP/M name (PICKMD):
+                        ;
+                        ;   ASM MAC Z80 HEX PRN LST SYM INC SUB TXT A86 H86     -> T, and R says so
+                        ;   anything else                                       -> B
+                        ;
+                        ; This is the list that W uses. A switch always wins over the extension.
+                        ; A86 and H86 (ASM86's source and hex) are on it here; the 8080 R.COM
+                        ; does not know them.
                         ;-----------------------------------------------------------------------
 
                         ;---- CP/M-86 ----------------------------------------------------------
@@ -42,6 +53,9 @@
    00B1                 HBDATA  EQU     0B1H            ; data, both ways
 
    0002                 DAV     EQU     02H             ; a byte is waiting
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE   2
+
+
    0008                 HEOF    EQU     08H             ; the stream has no more data
    0010                 HERR    EQU     10H             ; the last operation failed
 
@@ -53,9 +67,6 @@
    0008                 CRESET  EQU     8
 
                         ;=======================================================================
-CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE   2
-
-
                         ; MAIN
                         ;=======================================================================
                                 CSEG
@@ -64,7 +75,7 @@
  0002 FA                        CLI                     ; RANDOM.A86 does)
  0003 8CDB                      MOV     BX,DS
  0005 8ED3                      MOV     SS,BX
- 0007 BCA006                    MOV     SP,OFFSET STACK
+ 0007 BC4708                    MOV     SP,OFFSET STACK
  000A 50                        PUSH    AX
  000B 9D                        POPF
 
@@ -72,13 +83,13 @@
  000F B008                      MOV     AL,CRESET       ; one byte puts the board in a known state
  0011 E6B0                      OUT     HBCMD,AL
 
- 0013 E87001       0186         CALL    IDENT           ; exits if there is no board
- 0016 E8CD01       01E6         CALL    PARSE           ; the tail -> HNAME, CNAME
+ 0013 E80D02       0223         CALL    IDENT           ; exits if there is no board
+ 0016 E86A02       0283         CALL    PARSE           ; the tail -> HNAME, CNAME
 
- 0019 803E720500                CMP     HNAME,0
+ 0019 803ED80600                CMP     HNAME,0
  001E 7503         0023         JNZ     MAIN1
- 0020 E9BD03       03E0         JMP     USAGE           ; no arguments
- 0023 E80B02       0231 MAIN1:  CALL    HASWLD          ; a * or ? in the host name?
+ 0020 E9C004       04E3         JMP     USAGE           ; no arguments
+ 0023 E80103       0327 MAIN1:  CALL    HASWLD          ; a * or ? in the host name?
  0026 7506         002E         JNZ     MANY            ; yes: walk the host directory
  0028 E8A300       00CE         CALL    ONE             ; no: one file
  002B E93900       0067         JMP     EXIT
@@ -89,13 +100,16 @@
                         ; DIR_FIRST and DIR_NEXT keep their place across an OPEN_READ, so R
                         ; copies each match as the board lists it.
                         ;-----------------------------------------------------------------------
- 002E 803EB30500        MANY:   CMP     CNAME,0
+ 002E 803E190700        MANY:   CMP     CNAME,0
  0033 7403         0038         JZ      MANY0
- 0035 E9B103       03E9         JMP     EWILD           ; a wildcard takes no CP/M name
+ 0035 E9B404       04EC         JMP     EWILD           ; a wildcard takes no CP/M name
  0038 B004              MANY0:  MOV     AL,CDIRF
  003A E6B0                      OUT     HBCMD,AL
- 003C BE7205                    MOV     SI,OFFSET HNAME ; the pattern
- 003F E87001       01B2         CALL    SENDZ
+ 003C BED806                    MOV     SI,OFFSET HNAME ; the pattern
+ 003F E80D02       024F         CALL    SENDZ
+
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE   3
+
 
  0042 E4B0              MANY1:  IN      AL,HBCMD
  0044 A810                      TEST    AL,HERR
@@ -104,14 +118,11 @@
  004A 751B         0067         JNZ     EXIT            ; no more names. With no matches at all,
                                                         ; R comes here on the first pass.
 
- 004C BF7205                    MOV     DI,OFFSET HNAME ; the match replaces the pattern. The
+ 004C BFD806                    MOV     DI,OFFSET HNAME ; the match replaces the pattern. The
  004F B94000                    MOV     CX,HNMAX        ; board keeps the pattern.
- 0052 E86701       01BC         CALL    RECVZ
+ 0052 E80402       0259         CALL    RECVZ
 
-CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE   3
-
-
- 0055 E8F401       024C         CALL    ISDIR           ; a folder ends in '/'
+ 0055 E8EA02       0342         CALL    ISDIR           ; a folder ends in '/'
  0058 7403         005D         JZ      MANY2           ; and is not copied
  005A E87100       00CE         CALL    ONE
 
@@ -119,7 +130,7 @@
  005F E6B0                      OUT     HBCMD,AL
  0061 E9DEFF       0042         JMP     MANY1
 
- 0064 E86401       01CB MANYE:  CALL    REPERR
+ 0064 E80102       0268 MANYE:  CALL    REPERR
                                                         ; fall into EXIT
  0067 E85000       00BA EXIT:   CALL    UNLOCK          ; MP/M: give the board back
  006A B100                      MOV     CL,0            ; back to the CCP
@@ -151,40 +162,40 @@
  0074 80FC11                    CMP     AH,11H
  0077 7540         00B9         JNZ     LK9             ; not MP/M-86: nothing to share
  0079 B186                      MOV     CL,134          ; MAKE QUEUE
- 007B BA9A04                    MOV     DX,OFFSET MXQD
- 007E CDE0                      INT     224
- 0080 A2C604                    MOV     MXMADE,AL       ; 0 = this program made it
- 0083 B187                      MOV     CL,135          ; OPEN QUEUE
- 0085 BAB604                    MOV     DX,OFFSET MXQPB
- 0088 CDE0                      INT     224
- 008A 0BC0                      OR      AX,AX
- 008C 752B         00B9         JNZ     LK9             ; no queue: go on without the lock
- 008E 803EC60400                CMP     MXMADE,0
- 0093 7507         009C         JNZ     LK1
- 0095 B18C                      MOV     CL,140          ; COND WRITE QUEUE: the one message
- 0097 BAB604                    MOV     DX,OFFSET MXQPB
+ 007B BAF705                    MOV     DX,OFFSET MXQD
 CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE   4
 
 
+ 007E CDE0                      INT     224
+ 0080 A22306                    MOV     MXMADE,AL       ; 0 = this program made it
+ 0083 B187                      MOV     CL,135          ; OPEN QUEUE
+ 0085 BA1306                    MOV     DX,OFFSET MXQPB
+ 0088 CDE0                      INT     224
+ 008A 0BC0                      OR      AX,AX
+ 008C 752B         00B9         JNZ     LK9             ; no queue: go on without the lock
+ 008E 803E230600                CMP     MXMADE,0
+ 0093 7507         009C         JNZ     LK1
+ 0095 B18C                      MOV     CL,140          ; COND WRITE QUEUE: the one message
+ 0097 BA1306                    MOV     DX,OFFSET MXQPB
  009A CDE0                      INT     224
  009C B18A              LK1:    MOV     CL,138          ; COND READ QUEUE
- 009E BAB604                    MOV     DX,OFFSET MXQPB
+ 009E BA1306                    MOV     DX,OFFSET MXQPB
  00A1 CDE0                      INT     224
  00A3 0BC0                      OR      AX,AX
  00A5 740D         00B4         JZ      LK2             ; the board is ours
- 00A7 BA6804                    MOV     DX,OFFSET MBUSY
- 00AA E82803       03D5         CALL    PRINT
+ 00A7 BAC505                    MOV     DX,OFFSET MBUSY
+ 00AA E82B04       04D8         CALL    PRINT
  00AD B189                      MOV     CL,137          ; READ QUEUE: wait for the other user
- 00AF BAB604                    MOV     DX,OFFSET MXQPB
+ 00AF BA1306                    MOV     DX,OFFSET MXQPB
  00B2 CDE0                      INT     224
- 00B4 C606C70401        LK2:    MOV     MXHELD,1
+ 00B4 C606240601        LK2:    MOV     MXHELD,1
  00B9 C3                LK9:    RET
 
- 00BA 803EC70400        UNLOCK: CMP     MXHELD,0
+ 00BA 803E240600        UNLOCK: CMP     MXHELD,0
  00BF 740C         00CD         JZ      UL9
- 00C1 C606C70400                MOV     MXHELD,0
+ 00C1 C606240600                MOV     MXHELD,0
  00C6 B18B                      MOV     CL,139          ; WRITE QUEUE: give the board back
- 00C8 BAB604                    MOV     DX,OFFSET MXQPB
+ 00C8 BA1306                    MOV     DX,OFFSET MXQPB
  00CB CDE0                      INT     224
  00CD C3                UL9:    RET
 
@@ -193,113 +204,201 @@
                         ;
                         ; It runs once for one file, and once for each match of a wildcard.
                         ;=======================================================================
- 00CE C70648050000      ONE:    MOV     RECS,0          ; records written
- 00D4 C7064A050000              MOV     BYTESL,0        ; the true host byte count, 32 bits. The
- 00DA C7064C050000              MOV     BYTESH,0        ; last record is padded, so RECS*128 is wrong.
+ 00CE C706AE060000      ONE:    MOV     RECS,0          ; records written
+ 00D4 C706B0060000              MOV     BYTESL,0        ; the bytes written to CP/M, 32 bits. The
+ 00DA C706B2060000              MOV     BYTESH,0        ; last record is padded, so RECS*128 is wrong.
 
                         ; R opens the host file before it changes the CP/M directory. If the
                         ; host file is not there, the CP/M file of that name stays as it was.
  00E0 B001                      MOV     AL,CVOPENR
  00E2 E6B0                      OUT     HBCMD,AL
- 00E4 BE7205                    MOV     SI,OFFSET HNAME
- 00E7 E8C800       01B2         CALL    SENDZ
+ 00E4 BED806                    MOV     SI,OFFSET HNAME
+ 00E7 E86501       024F         CALL    SENDZ
 
  00EA E4B0                      IN      AL,HBCMD
  00EC A810                      TEST    AL,HERR
  00EE 7403         00F3         JZ      ONENAM
- 00F0 E9D800       01CB         JMP     REPERR          ; no such host file, outside the sandbox, ...
-                                                        ; (tail call: REPERR returns for us)
-
-                        ;---- the CP/M name ----------------------------------------------------
- 00F3 BEB305            ONENAM: MOV     SI,OFFSET CNAME ; the name the user gave
- 00F6 803EB30500                CMP     CNAME,0
- 00FB 7503         0100         JNZ     ONEFCB
- 00FD E86501       0265         CALL    BASENM          ; no second word: SRC/FOO.ASM -> FOO.ASM
- 0100 E87E01       0281 ONEFCB: CALL    MKFCB
-
- 0103 E80E02       0314         CALL    SAYXFR          ; "R: SRC/FOO.ASM -> FOO.ASM"
 CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE   5
 
 
+ 00F0 E97501       0268         JMP     REPERR          ; no such host file, outside the sandbox, ...
+                                                        ; (tail call: REPERR returns for us)
+
+                        ;---- the CP/M name ----------------------------------------------------
+ 00F3 BE1907            ONENAM: MOV     SI,OFFSET CNAME ; the name the user gave
+ 00F6 803E190700                CMP     CNAME,0
+ 00FB 7503         0100         JNZ     ONEFCB
+ 00FD E85B02       035B         CALL    BASENM          ; no second word: SRC/FOO.ASM -> FOO.ASM
+ 0100 E87402       0377 ONEFCB: CALL    MKFCB
+ 0103 E8E100       01E7         CALL    PICKMD          ; B or T for this file
+
+ 0106 E80103       040A         CALL    SAYXFR          ; "R: SRC/FOO.ASM -> FOO.ASM"
 
                         ;---- make the CP/M file -----------------------------------------------
                         ; Delete the old file first. BDOS MAKE on a name that exists makes a
                         ; second directory entry with the same name.
- 0106 BA4E05                    MOV     DX,OFFSET FCB
- 0109 B113                      MOV     CL,FDELET
- 010B CDE0                      INT     224             ; 0FFH = there was no file. That is fine.
+ 0109 BAB406                    MOV     DX,OFFSET FCB
+ 010C B113                      MOV     CL,FDELET
+ 010E CDE0                      INT     224             ; 0FFH = there was no file. That is fine.
 
- 010D BA4E05                    MOV     DX,OFFSET FCB
- 0110 B116                      MOV     CL,FMAKE
- 0112 CDE0                      INT     224
- 0114 3CFF                      CMP     AL,0FFH
- 0116 7503         011B         JNZ     ONE2
- 0118 E9E002       03FB         JMP     ENODIR          ; directory full
+ 0110 BAB406                    MOV     DX,OFFSET FCB
+ 0113 B116                      MOV     CL,FMAKE
+ 0115 CDE0                      INT     224
+ 0117 3CFF                      CMP     AL,0FFH
+ 0119 7503         011E         JNZ     ONE2
+ 011B E9E903       0507         JMP     ENODIR          ; directory full
 
- 011B 8CDA              ONE2:   MOV     DX,DS           ; BDOS writes each record from DS:BUF
- 011D B133                      MOV     CL,FDMASEG
- 011F CDE0                      INT     224
- 0121 BAC804                    MOV     DX,OFFSET BUF
- 0124 B11A                      MOV     CL,FSETDMA
- 0126 CDE0                      INT     224
+ 011E 8CDA              ONE2:   MOV     DX,DS           ; BDOS writes each record from DS:BUF
+ 0120 B133                      MOV     CL,FDMASEG
+ 0122 CDE0                      INT     224
+ 0124 BA2506                    MOV     DX,OFFSET BUF
+ 0127 B11A                      MOV     CL,FSETDMA
+ 0129 CDE0                      INT     224
 
- 0128 E81400       013F         CALL    COPY
- 012B 7211         013E         JC      ONE3            ; CY = the copy failed and said so
+ 012B E81400       0142         CALL    COPY
+ 012E 7211         0141         JC      ONE3            ; CY = the copy failed and said so
 
- 012D BA4E05                    MOV     DX,OFFSET FCB
- 0130 B110                      MOV     CL,FCLOSE
- 0132 CDE0                      INT     224
- 0134 3CFF                      CMP     AL,0FFH
- 0136 7503         013B         JNZ     ONE4
- 0138 E9CC02       0407         JMP     ECLOSE
- 013B E8EE01       032C ONE4:   CALL    SAYREC          ; "3 records, 300 bytes"
- 013E C3                ONE3:   RET
+ 0130 BAB406                    MOV     DX,OFFSET FCB
+ 0133 B110                      MOV     CL,FCLOSE
+ 0135 CDE0                      INT     224
+ 0137 3CFF                      CMP     AL,0FFH
+ 0139 7503         013E         JNZ     ONE4
+ 013B E9D503       0513         JMP     ECLOSE
+ 013E E8EE02       042F ONE4:   CALL    SAYREC          ; "3 records, 300 bytes"
+ 0141 C3                ONE3:   RET
 
                         ;-----------------------------------------------------------------------
                         ; COPY: the host stream -> CP/M records. Returns CY on failure.
                         ;
                         ; The board reads the whole file into memory when OPEN_READ commits.
                         ; DAV clear means the end of the data, so R does not wait for DAV.
-                        ;-----------------------------------------------------------------------
- 013F E4B0              COPY:   IN      AL,HBCMD
- 0141 A802                      TEST    AL,DAV
- 0143 7502         0147         JNZ     CP0
- 0145 F8                        CLC                     ; no more data: done, no carry. An empty
- 0146 C3                        RET                     ; host file makes an empty CP/M file.
-
- 0147 BFC804            CP0:    MOV     DI,OFFSET BUF   ; start a record
- 014A B98000                    MOV     CX,RECLEN
- 014D E4B0              CP1:    IN      AL,HBCMD
- 014F A802                      TEST    AL,DAV
- 0151 7410         0163         JZ      CPPAD           ; the data ended in the record: pad it
- 0153 E4B1                      IN      AL,HBDATA
+                        ;
 CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE   6
 
 
- 0155 8805                      MOV     [DI],AL
- 0157 47                        INC     DI
- 0158 E2F3         014D         LOOP    CP1
- 015A B88000                    MOV     AX,RECLEN       ; a full record: count 128 bytes
- 015D E8EB01       034B         CALL    ADDBYT
- 0160 E90E00       0171         JMP     CPWRIT
+                        ; In T mode a lone LF becomes CR LF, so one byte from the host can be
+                        ; two bytes in CP/M, and the two can be in different records. PUTB
+                        ; stores one byte at a time and writes each record when it is full.
+                        ;-----------------------------------------------------------------------
+ 0142 C606AD0600        COPY:   MOV     PREVCR,0        ; no CR before the first byte
+ 0147 C706A5062506              MOV     BUFP,OFFSET BUF ; start a record
+ 014D C706A7068000              MOV     BUFN,RECLEN
 
-                        ; Pad the rest of the last record with ^Z. CP/M keeps no byte count, and
-                        ; TYPE and ED stop at the ^Z.
- 0163 B88000            CPPAD:  MOV     AX,RECLEN       ; count only the bytes from the host:
- 0166 2BC1                      SUB     AX,CX           ; 128 - the slots left
- 0168 E8E001       034B         CALL    ADDBYT          ; ADDBYT keeps CX and DI
- 016B C6051A            CPPAD1: MOV     BYTE PTR [DI],CPMEOF
- 016E 47                        INC     DI
- 016F E2FA         016B         LOOP    CPPAD1
+ 0153 E4B0              CP1:    IN      AL,HBCMD
+ 0155 A802                      TEST    AL,DAV
+ 0157 7450         01A9         JZ      FLUSH           ; no more data. An empty host file makes
+                                                        ; an empty CP/M file.
+ 0159 E4B1                      IN      AL,HBDATA
+ 015B 803EAB0654                CMP     XMODE,'T'
+ 0160 7526         0188         JNZ     CPPUT           ; B: every byte as it is
 
- 0171 BA4E05            CPWRIT: MOV     DX,OFFSET FCB
- 0174 B115                      MOV     CL,FWRITE
- 0176 CDE0                      INT     224
- 0178 0AC0                      OR      AL,AL
- 017A 7403         017F         JZ      CPW2
- 017C E98202       0401         JMP     EDISK           ; disk full, or read-only
- 017F FF064805          CPW2:   INC     RECS
- 0183 E9B9FF       013F         JMP     COPY            ; the next record
+ 0162 3C1A                      CMP     AL,CPMEOF
+ 0164 7443         01A9         JZ      FLUSH           ; T: a ^Z ends the text
+ 0166 3C0A                      CMP     AL,LF
+ 0168 7510         017A         JNZ     CPT1
+ 016A 803EAD0600                CMP     PREVCR,0
+ 016F 7507         0178         JNZ     CPLF            ; CR LF: it is already a CP/M line end
+ 0171 B00D                      MOV     AL,CR           ; a lone LF: put a CR in front of it
+ 0173 E81800       018E         CALL    PUTB
+ 0176 7215         018D         JC      CP9
+ 0178 B00A              CPLF:   MOV     AL,LF
+
+ 017A C606AD0600        CPT1:   MOV     PREVCR,0        ; PREVCR = 1 if this byte is a CR
+ 017F 3C0D                      CMP     AL,CR
+ 0181 7505         0188         JNZ     CPPUT
+ 0183 C606AD0601                MOV     PREVCR,1
+
+ 0188 E80300       018E CPPUT:  CALL    PUTB
+ 018B 73C6         0153         JNC     CP1
+ 018D C3                CP9:    RET                     ; the disk is full, and R said so
+
+                        ;-----------------------------------------------------------------------
+                        ; PUTB: put the byte in AL into the record. When the record is full,
+                        ; write it. Returns CY on failure.
+                        ;-----------------------------------------------------------------------
+ 018E 8B1EA506          PUTB:   MOV     BX,BUFP
+ 0192 8807                      MOV     [BX],AL
+ 0194 FF06A506                  INC     BUFP
+ 0198 FF0EA706                  DEC     BUFN            ; one slot fewer
+ 019C 7402         01A0         JZ      PBFULL
+ 019E F8                        CLC                     ; no error
+ 019F C3                        RET
+ 01A0 B88000            PBFULL: MOV     AX,RECLEN       ; a full record: count 128 bytes
+ 01A3 E8A802       044E         CALL    ADDBYT
+ 01A6 E91E00       01C7         JMP     WREC            ; tail call
+
+                        ;-----------------------------------------------------------------------
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE   7
+
+
+                        ; FLUSH: write the last record, if it has any bytes in it. Pad the rest
+                        ; of it with ^Z. CP/M keeps no byte count, and TYPE and ED stop at the
+                        ; ^Z. Returns CY on failure.
+                        ;-----------------------------------------------------------------------
+ 01A9 8B0EA706          FLUSH:  MOV     CX,BUFN         ; CX = the slots left
+ 01AD 81F98000                  CMP     CX,RECLEN
+ 01B1 7502         01B5         JNZ     FL1
+ 01B3 F8                        CLC                     ; the record is empty: no error
+ 01B4 C3                        RET
+ 01B5 B88000            FL1:    MOV     AX,RECLEN       ; count only the bytes that R stored:
+ 01B8 2BC1                      SUB     AX,CX           ; 128 - the slots left
+ 01BA E89102       044E         CALL    ADDBYT          ; ADDBYT keeps CX
+ 01BD 8B3EA506                  MOV     DI,BUFP
+ 01C1 C6051A            FL2:    MOV     BYTE PTR [DI],CPMEOF
+ 01C4 47                        INC     DI
+ 01C5 E2FA         01C1         LOOP    FL2
+                                                        ; and on into WREC
+
+                        ;-----------------------------------------------------------------------
+                        ; WREC: write BUF as the next CP/M record, and start a new record.
+                        ; Returns CY on failure.
+                        ;-----------------------------------------------------------------------
+ 01C7 BAB406            WREC:   MOV     DX,OFFSET FCB
+ 01CA B115                      MOV     CL,FWRITE
+ 01CC CDE0                      INT     224
+ 01CE 0AC0                      OR      AL,AL
+ 01D0 7403         01D5         JZ      WR2
+ 01D2 E93803       050D         JMP     EDISK           ; disk full, or read-only
+ 01D5 FF06AE06          WR2:    INC     RECS
+ 01D9 C706A5062506              MOV     BUFP,OFFSET BUF
+ 01DF C706A7068000              MOV     BUFN,RECLEN
+ 01E5 F8                        CLC                     ; no error
+ 01E6 C3                        RET
+
+                        ;-----------------------------------------------------------------------
+                        ; PICKMD: set XMODE, the mode for the file in FCB.
+                        ;
+                        ; A switch decides. With no switch, R looks for the extension in
+                        ; EXTTAB. On the list is T, and AUTO is set so SAYXFR says so. Off the
+                        ; list is B. This is the PICKMD of W.
+                        ;-----------------------------------------------------------------------
+ 01E7 C606AC0600        PICKMD: MOV     AUTO,0
+ 01EC A0A906                    MOV     AL,MODE
+ 01EF 803EAA0600                CMP     MODSET,0
+ 01F4 7529         021F         JNZ     PM9             ; a switch was given
+ 01F6 BB1501                    MOV     BX,OFFSET EXTTAB
+ 01F9 B042              PM1:    MOV     AL,'B'
+ 01FB 803F00                    CMP     BYTE PTR [BX],0
+ 01FE 741F         021F         JZ      PM9             ; the end of the table: B
+ 0200 BEBD06                    MOV     SI,OFFSET FCB+9 ; the extension
+ 0203 B90300                    MOV     CX,3
+ 0206 B200                      MOV     DL,0            ; DL collects the bits that differ
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE   8
+
+
+ 0208 8A07              PM2:    MOV     AL,[BX]
+ 020A 3204                      XOR     AL,[SI]
+ 020C 247F                      AND     AL,7FH
+ 020E 0AD0                      OR      DL,AL
+ 0210 43                        INC     BX
+ 0211 46                        INC     SI
+ 0212 E2F4         0208         LOOP    PM2             ; all three, so BX ends on the next entry
+ 0214 0AD2                      OR      DL,DL
+ 0216 75E1         01F9         JNZ     PM1
+ 0218 C606AC0601                MOV     AUTO,1
+ 021D B054                      MOV     AL,'T'
+ 021F A2AB06            PM9:    MOV     XMODE,AL
+ 0222 C3                        RET
 
                         ;=======================================================================
                         ; THE HOST BRIDGE
@@ -311,180 +410,228 @@
                         ; An IN from a port that no board decodes reads 0FFH, and 0FFH has DAV
                         ; set. Without this check, R would fill the disk with 0FFH bytes.
                         ;-----------------------------------------------------------------------
- 0186 B000              IDENT:  MOV     AL,CIDENT
- 0188 E6B0                      OUT     HBCMD,AL
- 018A BFF405                    MOV     DI,OFFSET IDBUF
- 018D B92000                    MOV     CX,IDMAX
- 0190 E82900       01BC         CALL    RECVZ           ; no terminator (0FFH, no board): RECVZ
+ 0223 B000              IDENT:  MOV     AL,CIDENT
+ 0225 E6B0                      OUT     HBCMD,AL
+ 0227 BF9B07                    MOV     DI,OFFSET IDBUF
+ 022A B92000                    MOV     CX,IDMAX
+ 022D E82900       0259         CALL    RECVZ           ; no terminator (0FFH, no board): RECVZ
                                                         ; cuts the string, and the compare fails
- 0193 BEF405                    MOV     SI,OFFSET IDBUF
- 0196 BF0001                    MOV     DI,OFFSET IDWANT
- 0199 8A05              ID3:    MOV     AL,[DI]
- 019B 0AC0                      OR      AL,AL
- 019D 7409         01A8         JZ      ID4             ; all of IDWANT matched
- 019F 3A04                      CMP     AL,[SI]
- 01A1 7506         01A9         JNZ     IDBAD
- 01A3 46                        INC     SI
- 01A4 47                        INC     DI
- 01A5 E9F1FF       0199         JMP     ID3
- 01A8 C3                ID4:    RET
-CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE   7
+ 0230 BE9B07                    MOV     SI,OFFSET IDBUF
+ 0233 BF0001                    MOV     DI,OFFSET IDWANT
+ 0236 8A05              ID3:    MOV     AL,[DI]
+ 0238 0AC0                      OR      AL,AL
+ 023A 7409         0245         JZ      ID4             ; all of IDWANT matched
+ 023C 3A04                      CMP     AL,[SI]
+ 023E 7506         0246         JNZ     IDBAD
+ 0240 46                        INC     SI
+ 0241 47                        INC     DI
+ 0242 E9F1FF       0236         JMP     ID3
+ 0245 C3                ID4:    RET
 
-
-
- 01A9 BA2401            IDBAD:  MOV     DX,OFFSET MNOHB
- 01AC E82602       03D5         CALL    PRINT
- 01AF E9B5FE       0067         JMP     EXIT
+ 0246 BA4901            IDBAD:  MOV     DX,OFFSET MNOHB
+ 0249 E88C02       04D8         CALL    PRINT
+ 024C E918FE       0067         JMP     EXIT
 
                         ;-----------------------------------------------------------------------
                         ; SENDZ: send the string at SI to the data port, with its NUL. The NUL
                         ; commits the command.
                         ;-----------------------------------------------------------------------
- 01B2 8A04              SENDZ:  MOV     AL,[SI]
- 01B4 E6B1                      OUT     HBDATA,AL
- 01B6 46                        INC     SI
- 01B7 0AC0                      OR      AL,AL
- 01B9 75F7         01B2         JNZ     SENDZ
- 01BB C3                        RET
+ 024F 8A04              SENDZ:  MOV     AL,[SI]
+ 0251 E6B1                      OUT     HBDATA,AL
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE   9
+
+
+ 0253 46                        INC     SI
+ 0254 0AC0                      OR      AL,AL
+ 0256 75F7         024F         JNZ     SENDZ
+ 0258 C3                        RET
 
                         ;-----------------------------------------------------------------------
                         ; RECVZ: read a string from the data port into DI.
                         ;        CX = the room, without the NUL: the buffer is CX+1 bytes.
                         ;-----------------------------------------------------------------------
- 01BC E4B1              RECVZ:  IN      AL,HBDATA
- 01BE 8805                      MOV     [DI],AL
- 01C0 0AC0                      OR      AL,AL
- 01C2 7406         01CA         JZ      RZ2
- 01C4 47                        INC     DI
- 01C5 E2F5         01BC         LOOP    RECVZ
- 01C7 C60500                    MOV     BYTE PTR [DI],0 ; no room left: cut the string here
- 01CA C3                RZ2:    RET
+ 0259 E4B1              RECVZ:  IN      AL,HBDATA
+ 025B 8805                      MOV     [DI],AL
+ 025D 0AC0                      OR      AL,AL
+ 025F 7406         0267         JZ      RZ2
+ 0261 47                        INC     DI
+ 0262 E2F5         0259         LOOP    RECVZ
+ 0264 C60500                    MOV     BYTE PTR [DI],0 ; no room left: cut the string here
+ 0267 C3                RZ2:    RET
 
                         ;-----------------------------------------------------------------------
                         ; REPERR: print the board's error message. The board sends a code byte,
                         ; then the host's message as text. R prints the text.
                         ;-----------------------------------------------------------------------
- 01CB B007              REPERR: MOV     AL,CERROR
- 01CD E6B0                      OUT     HBCMD,AL
- 01CF E4B1                      IN      AL,HBDATA       ; the code byte: skip it
- 01D1 BA6B03                    MOV     DX,OFFSET MERR
- 01D4 E8FE01       03D5         CALL    PRINT
- 01D7 E4B1              RPE1:   IN      AL,HBDATA       ; then the text, one character at a time
- 01D9 0AC0                      OR      AL,AL
- 01DB 7406         01E3         JZ      RPE2
- 01DD E8E801       03C8         CALL    PUTCH
- 01E0 E9F4FF       01D7         JMP     RPE1
- 01E3 E9F401       03DA RPE2:   JMP     CRLF            ; tail call
+ 0268 B007              REPERR: MOV     AL,CERROR
+ 026A E6B0                      OUT     HBCMD,AL
+ 026C E4B1                      IN      AL,HBDATA       ; the code byte: skip it
+ 026E BA8F04                    MOV     DX,OFFSET MERR
+ 0271 E86402       04D8         CALL    PRINT
+ 0274 E4B1              RPE1:   IN      AL,HBDATA       ; then the text, one character at a time
+ 0276 0AC0                      OR      AL,AL
+ 0278 7406         0280         JZ      RPE2
+ 027A E84E02       04CB         CALL    PUTCH
+ 027D E9F4FF       0274         JMP     RPE1
+ 0280 E95A02       04DD RPE2:   JMP     CRLF            ; tail call
 
                         ;=======================================================================
                         ; THE COMMAND TAIL
                         ;=======================================================================
 
                         ;-----------------------------------------------------------------------
-                        ; PARSE: get two words from the command tail at 0080H.
+                        ; PARSE: get up to three words from the command tail at 0080H.
                         ;
-CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE   8
+                        ;       R FOO.TXT                 HNAME=FOO.TXT
+                        ;       R FOO.TXT T               HNAME=FOO.TXT              MODE=T
+                        ;       R *.TXT B                 a wildcard takes the switch too
+                        ;       R FOO.TXT BAR.TXT         HNAME=FOO.TXT CNAME=BAR.TXT
+                        ;       R FOO.TXT B:BAR.TXT T     a CP/M name and a switch
+                        ;
+                        ; A lone B or T as the second word is the switch, as in W. A CP/M name
+                        ; cannot be B or T alone: CP/M stores it as B. or T., with no
+                        ; extension, so give it as B. or T. to make that file.
+                        ;
+                        ; PARSE clears MODSET and MODE first: an RB holds old data.
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  10
 
 
+                        ;
                         ; R does not use the CCP's FCBs at 005CH and 006CH. The CCP parses the
                         ; first word as 8.3, so `readme.markdown` would become `README  MAR`.
                         ;-----------------------------------------------------------------------
- 01E6 BE8100            PARSE:  MOV     SI,OFFSET TAIL+1
- 01E9 8A0E8000                  MOV     CL,TAIL         ; CX = the length of the tail
- 01ED B500                      MOV     CH,0
- 01EF E81500       0207         CALL    SKIPSP
- 01F2 BF7205                    MOV     DI,OFFSET HNAME
- 01F5 BA4000                    MOV     DX,HNMAX
- 01F8 E81900       0214         CALL    TOKEN
- 01FB E80900       0207         CALL    SKIPSP
- 01FE BFB305                    MOV     DI,OFFSET CNAME
- 0201 BA4000                    MOV     DX,HNMAX
- 0204 E90D00       0214         JMP     TOKEN           ; tail call
+ 0283 C606AA0600        PARSE:  MOV     MODSET,0
+ 0288 C606A90642                MOV     MODE,'B'
+ 028D BE8100                    MOV     SI,OFFSET TAIL+1
+ 0290 8A0E8000                  MOV     CL,TAIL         ; CX = the length of the tail
+ 0294 B500                      MOV     CH,0
+ 0296 E86400       02FD         CALL    SKIPSP
+ 0299 BFD806                    MOV     DI,OFFSET HNAME
+ 029C BA4000                    MOV     DX,HNMAX
+ 029F E86800       030A         CALL    TOKEN
+ 02A2 E85800       02FD         CALL    SKIPSP
+ 02A5 BF1907                    MOV     DI,OFFSET CNAME
+ 02A8 BA4000                    MOV     DX,HNMAX
+ 02AB E85C00       030A         CALL    TOKEN
+ 02AE E84C00       02FD         CALL    SKIPSP
+ 02B1 BF5A07                    MOV     DI,OFFSET TOK3
+ 02B4 BA4000                    MOV     DX,HNMAX
+ 02B7 E85000       030A         CALL    TOKEN
 
- 0207 E30A         0213 SKIPSP: JCXZ    SK2             ; nothing left
- 0209 803C20                    CMP     BYTE PTR [SI],' '
- 020C 7505         0213         JNZ     SK2
- 020E 46                        INC     SI
- 020F 49                        DEC     CX
- 0210 E9F4FF       0207         JMP     SKIPSP
- 0213 C3                SK2:    RET
+ 02BA 803E5A0700                CMP     TOK3,0
+ 02BF 7406         02C7         JZ      PA2             ; two words or fewer
+ 02C1 A05A07                    MOV     AL,TOK3         ; three words: the third is the switch
+ 02C4 E92200       02E9         JMP     SETMOD
+
+ 02C7 803E190700        PA2:    CMP     CNAME,0
+ 02CC 741A         02E8         JZ      PA9             ; one word
+ 02CE 803E1A0700                CMP     CNAME+1,0
+ 02D3 7513         02E8         JNZ     PA9             ; more than one character: a CP/M name
+ 02D5 A01907                    MOV     AL,CNAME
+ 02D8 3C42                      CMP     AL,'B'
+ 02DA 7404         02E0         JZ      PA2S
+ 02DC 3C54                      CMP     AL,'T'
+ 02DE 7508         02E8         JNZ     PA9             ; one character, not a switch: a name
+ 02E0 C606190700        PA2S:   MOV     CNAME,0         ; it was the switch, not a name
+ 02E5 E90100       02E9         JMP     SETMOD
+ 02E8 C3                PA9:    RET
+
+ 02E9 3C42              SETMOD: CMP     AL,'B'
+ 02EB 7407         02F4         JZ      SM1
+ 02ED 3C54                      CMP     AL,'T'
+ 02EF 7403         02F4         JZ      SM1
+ 02F1 E90A02       04FE         JMP     EBADSW
+ 02F4 A2A906            SM1:    MOV     MODE,AL
+ 02F7 C606AA0601                MOV     MODSET,1        ; a switch was given, so PICKMD does
+ 02FC C3                        RET                     ; not look at the extension
+
+ 02FD E30A         0309 SKIPSP: JCXZ    SK2             ; nothing left
+ 02FF 803C20                    CMP     BYTE PTR [SI],' '
+ 0302 7505         0309         JNZ     SK2
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  11
+
+
+ 0304 46                        INC     SI
+ 0305 49                        DEC     CX
+ 0306 E9F4FF       02FD         JMP     SKIPSP
+ 0309 C3                SK2:    RET
 
                         ; Copy one word from SI to DI, and end it with a NUL. CX = the characters
                         ; left in the tail, DX = the room at DI without the NUL. With no word, the
                         ; result is an empty string. A word that does not fit stops R with an
                         ; error. R does not cut the word: a cut host name can name another file.
- 0214 E317         022D TOKEN:  JCXZ    TK2
- 0216 803C20                    CMP     BYTE PTR [SI],' '
- 0219 7412         022D         JZ      TK2
- 021B 0BD2                      OR      DX,DX
- 021D 7503         0222         JNZ     TK1             ; room for the character
- 021F E9D001       03F2         JMP     EWORD           ; a character, and room for the NUL only
- 0222 8A04              TK1:    MOV     AL,[SI]
- 0224 8805                      MOV     [DI],AL
- 0226 47                        INC     DI
- 0227 4A                        DEC     DX
- 0228 46                        INC     SI
- 0229 49                        DEC     CX
- 022A E9E7FF       0214         JMP     TOKEN
- 022D C60500            TK2:    MOV     BYTE PTR [DI],0
- 0230 C3                        RET
+ 030A E317         0323 TOKEN:  JCXZ    TK2
+ 030C 803C20                    CMP     BYTE PTR [SI],' '
+ 030F 7412         0323         JZ      TK2
+ 0311 0BD2                      OR      DX,DX
+ 0313 7503         0318         JNZ     TK1             ; room for the character
+ 0315 E9DD01       04F5         JMP     EWORD           ; a character, and room for the NUL only
+ 0318 8A04              TK1:    MOV     AL,[SI]
+ 031A 8805                      MOV     [DI],AL
+ 031C 47                        INC     DI
+ 031D 4A                        DEC     DX
+ 031E 46                        INC     SI
+ 031F 49                        DEC     CX
+ 0320 E9E7FF       030A         JMP     TOKEN
+ 0323 C60500            TK2:    MOV     BYTE PTR [DI],0
+ 0326 C3                        RET
 
                         ;-----------------------------------------------------------------------
                         ; HASWLD: NZ if HNAME has a * or a ?, else Z.
                         ;-----------------------------------------------------------------------
- 0231 BE7205            HASWLD: MOV     SI,OFFSET HNAME
- 0234 8A04              HW1:    MOV     AL,[SI]
- 0236 0AC0                      OR      AL,AL
- 0238 740C         0246         JZ      HWNO
- 023A 3C2A                      CMP     AL,'*'
- 023C 740B         0249         JZ      HWYES
-CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE   9
-
-
- 023E 3C3F                      CMP     AL,'?'
- 0240 7407         0249         JZ      HWYES
- 0242 46                        INC     SI
- 0243 E9EEFF       0234         JMP     HW1
- 0246 3AC0              HWNO:   CMP     AL,AL           ; Z
- 0248 C3                        RET
- 0249 0AC0              HWYES:  OR      AL,AL           ; NZ: AL is '*' or '?'
- 024B C3                        RET
+ 0327 BED806            HASWLD: MOV     SI,OFFSET HNAME
+ 032A 8A04              HW1:    MOV     AL,[SI]
+ 032C 0AC0                      OR      AL,AL
+ 032E 740C         033C         JZ      HWNO
+ 0330 3C2A                      CMP     AL,'*'
+ 0332 740B         033F         JZ      HWYES
+ 0334 3C3F                      CMP     AL,'?'
+ 0336 7407         033F         JZ      HWYES
+ 0338 46                        INC     SI
+ 0339 E9EEFF       032A         JMP     HW1
+ 033C 3AC0              HWNO:   CMP     AL,AL           ; Z
+ 033E C3                        RET
+ 033F 0AC0              HWYES:  OR      AL,AL           ; NZ: AL is '*' or '?'
+ 0341 C3                        RET
 
                         ;-----------------------------------------------------------------------
                         ; ISDIR: Z if HNAME ends in '/'. The board marks a folder that way.
                         ; A wildcard can match a folder, and R does not try to open it.
                         ;-----------------------------------------------------------------------
- 024C BE7205            ISDIR:  MOV     SI,OFFSET HNAME
- 024F 803C00                    CMP     BYTE PTR [SI],0
- 0252 7503         0257         JNZ     IS1
- 0254 0BF6                      OR      SI,SI           ; empty name: not a folder (NZ: SI is not 0)
- 0256 C3                        RET
- 0257 803C00            IS1:    CMP     BYTE PTR [SI],0
- 025A 7404         0260         JZ      IS2
- 025C 46                        INC     SI
- 025D E9F7FF       0257         JMP     IS1
- 0260 4E                IS2:    DEC     SI              ; the last character
- 0261 803C2F                    CMP     BYTE PTR [SI],'/'       ; Z if it is a folder
- 0264 C3                        RET
+ 0342 BED806            ISDIR:  MOV     SI,OFFSET HNAME
+ 0345 803C00                    CMP     BYTE PTR [SI],0
+ 0348 7503         034D         JNZ     IS1
+ 034A 0BF6                      OR      SI,SI           ; empty name: not a folder (NZ: SI is not 0)
+ 034C C3                        RET
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  12
+
+
+ 034D 803C00            IS1:    CMP     BYTE PTR [SI],0
+ 0350 7404         0356         JZ      IS2
+ 0352 46                        INC     SI
+ 0353 E9F7FF       034D         JMP     IS1
+ 0356 4E                IS2:    DEC     SI              ; the last character
+ 0357 803C2F                    CMP     BYTE PTR [SI],'/'       ; Z if it is a folder
+ 035A C3                        RET
 
                         ;-----------------------------------------------------------------------
                         ; BASENM: SI = the last part of the path in HNAME.
                         ; SRC/FOO.ASM -> FOO.ASM. CP/M has no folders.
                         ;-----------------------------------------------------------------------
- 0265 BE7205            BASENM: MOV     SI,OFFSET HNAME
- 0268 8BDE                      MOV     BX,SI           ; BX = the start of the last part so far
- 026A 8A04              BN1:    MOV     AL,[SI]
- 026C 0AC0                      OR      AL,AL
- 026E 740E         027E         JZ      BN9
- 0270 46                        INC     SI
- 0271 3C2F                      CMP     AL,'/'
- 0273 7404         0279         JZ      BN2
- 0275 3C5C                      CMP     AL,5CH          ; backslash. The board accepts both
- 0277 75F1         026A         JNZ     BN1             ; separators on every host.
- 0279 8BDE              BN2:    MOV     BX,SI           ; the character after the separator
- 027B E9ECFF       026A         JMP     BN1
- 027E 8BF3              BN9:    MOV     SI,BX
- 0280 C3                        RET
+ 035B BED806            BASENM: MOV     SI,OFFSET HNAME
+ 035E 8BDE                      MOV     BX,SI           ; BX = the start of the last part so far
+ 0360 8A04              BN1:    MOV     AL,[SI]
+ 0362 0AC0                      OR      AL,AL
+ 0364 740E         0374         JZ      BN9
+ 0366 46                        INC     SI
+ 0367 3C2F                      CMP     AL,'/'
+ 0369 7404         036F         JZ      BN2
+ 036B 3C5C                      CMP     AL,5CH          ; backslash. The board accepts both
+ 036D 75F1         0360         JNZ     BN1             ; separators on every host.
+ 036F 8BDE              BN2:    MOV     BX,SI           ; the character after the separator
+ 0371 E9ECFF       0360         JMP     BN1
+ 0374 8BF3              BN9:    MOV     SI,BX
+ 0376 C3                        RET
 
                         ;=======================================================================
                         ; THE FCB
@@ -493,9 +640,6 @@
                         ;-----------------------------------------------------------------------
                         ; MKFCB: build FCB from the name at SI.
                         ;
-CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  10
-
-
                         ; It reads a drive prefix ("B:FOO.ASM"), cuts the name to 8.3, and
                         ; drops each character that CP/M cannot store in a name. A host name
                         ; such as `my-notes(2).txt` becomes MY-NOTES.TXT.
@@ -504,77 +648,80 @@
                         ; the user types, so a lower case CP/M name cannot be typed. A lower case
                         ; name comes from the host, as a wildcard match or through BASENM.
                         ;-----------------------------------------------------------------------
- 0281 BF4E05            MKFCB:  MOV     DI,OFFSET FCB   ; zero the FCB
- 0284 B92400                    MOV     CX,36
- 0287 C60500            MF0:    MOV     BYTE PTR [DI],0
- 028A 47                        INC     DI
- 028B E2FA         0287         LOOP    MF0
- 028D BF4F05                    MOV     DI,OFFSET FCB+1 ; then fill the name and type with
- 0290 B90B00                    MOV     CX,11           ; spaces
- 0293 C60520            MF1:    MOV     BYTE PTR [DI],' '
- 0296 47                        INC     DI
- 0297 E2FA         0293         LOOP    MF1
+ 0377 BFB406            MKFCB:  MOV     DI,OFFSET FCB   ; zero the FCB
+ 037A B92400                    MOV     CX,36
+ 037D C60500            MF0:    MOV     BYTE PTR [DI],0
+ 0380 47                        INC     DI
+ 0381 E2FA         037D         LOOP    MF0
+ 0383 BFB506                    MOV     DI,OFFSET FCB+1 ; then fill the name and type with
+ 0386 B90B00                    MOV     CX,11           ; spaces
+ 0389 C60520            MF1:    MOV     BYTE PTR [DI],' '
+ 038C 47                        INC     DI
+ 038D E2FA         0389         LOOP    MF1
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  13
+
+
 
                         ; A drive letter: a ':' in the second position.
- 0299 8A04                      MOV     AL,[SI]
- 029B 0AC0                      OR      AL,AL
- 029D 743E         02DD         JZ      MF9             ; empty name. The caller checked.
- 029F 8BDE                      MOV     BX,SI
- 02A1 807F013A                  CMP     BYTE PTR 1[BX],':'
- 02A5 750B         02B2         JNZ     MF3             ; no colon, no drive
- 02A7 E84300       02ED         CALL    UPCASE
- 02AA 2C40                      SUB     AL,'A'-1        ; 'A' -> 1, 'B' -> 2. 0 = the current drive.
- 02AC A24E05                    MOV     FCB,AL
- 02AF 83C602                    ADD     SI,2            ; step over "B:"
+ 038F 8A04                      MOV     AL,[SI]
+ 0391 0AC0                      OR      AL,AL
+ 0393 743E         03D3         JZ      MF9             ; empty name. The caller checked.
+ 0395 8BDE                      MOV     BX,SI
+ 0397 807F013A                  CMP     BYTE PTR 1[BX],':'
+ 039B 750B         03A8         JNZ     MF3             ; no colon, no drive
+ 039D E84300       03E3         CALL    UPCASE
+ 03A0 2C40                      SUB     AL,'A'-1        ; 'A' -> 1, 'B' -> 2. 0 = the current drive.
+ 03A2 A2B406                    MOV     FCB,AL
+ 03A5 83C602                    ADD     SI,2            ; step over "B:"
 
                         ; The name: up to 8 characters, to the '.' or the end.
- 02B2 BF4F05            MF3:    MOV     DI,OFFSET FCB+1
- 02B5 B90800                    MOV     CX,8
- 02B8 8A04              MF4:    MOV     AL,[SI]
- 02BA 0AC0                      OR      AL,AL
- 02BC 741F         02DD         JZ      MF9             ; the end: no extension
- 02BE 3C2E                      CMP     AL,'.'
- 02C0 7407         02C9         JZ      MF5
- 02C2 E81900       02DE         CALL    FCBCH           ; store it if it is legal and there is room
- 02C5 46                        INC     SI
- 02C6 E9EFFF       02B8         JMP     MF4
+ 03A8 BFB506            MF3:    MOV     DI,OFFSET FCB+1
+ 03AB B90800                    MOV     CX,8
+ 03AE 8A04              MF4:    MOV     AL,[SI]
+ 03B0 0AC0                      OR      AL,AL
+ 03B2 741F         03D3         JZ      MF9             ; the end: no extension
+ 03B4 3C2E                      CMP     AL,'.'
+ 03B6 7407         03BF         JZ      MF5
+ 03B8 E81900       03D4         CALL    FCBCH           ; store it if it is legal and there is room
+ 03BB 46                        INC     SI
+ 03BC E9EFFF       03AE         JMP     MF4
 
                         ; The type: up to 3 characters after the '.'.
- 02C9 46                MF5:    INC     SI              ; step over the '.'
- 02CA BF5705                    MOV     DI,OFFSET FCB+9
- 02CD B90300                    MOV     CX,3
- 02D0 8A04              MF6:    MOV     AL,[SI]
- 02D2 0AC0                      OR      AL,AL
- 02D4 7407         02DD         JZ      MF9
- 02D6 E80500       02DE         CALL    FCBCH
- 02D9 46                        INC     SI
-CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  11
-
-
- 02DA E9F3FF       02D0         JMP     MF6
- 02DD C3                MF9:    RET
+ 03BF 46                MF5:    INC     SI              ; step over the '.'
+ 03C0 BFBD06                    MOV     DI,OFFSET FCB+9
+ 03C3 B90300                    MOV     CX,3
+ 03C6 8A04              MF6:    MOV     AL,[SI]
+ 03C8 0AC0                      OR      AL,AL
+ 03CA 7407         03D3         JZ      MF9
+ 03CC E80500       03D4         CALL    FCBCH
+ 03CF 46                        INC     SI
+ 03D0 E9F3FF       03C6         JMP     MF6
+ 03D3 C3                MF9:    RET
 
                         ; FCBCH: fold AL to upper case. If CP/M can store it and CX (the room left
                         ; in the field) is not 0, store it at DI and count it.
- 02DE E80C00       02ED FCBCH:  CALL    UPCASE
- 02E1 E81400       02F8         CALL    LEGAL           ; CY = CP/M cannot store this character
- 02E4 7206         02EC         JC      FC2
- 02E6 E304         02EC         JCXZ    FC2             ; the field is full: skip the rest
- 02E8 8805                      MOV     [DI],AL
- 02EA 47                        INC     DI
- 02EB 49                        DEC     CX
- 02EC C3                FC2:    RET
+ 03D4 E80C00       03E3 FCBCH:  CALL    UPCASE
+ 03D7 E81400       03EE         CALL    LEGAL           ; CY = CP/M cannot store this character
+ 03DA 7206         03E2         JC      FC2
+ 03DC E304         03E2         JCXZ    FC2             ; the field is full: skip the rest
+ 03DE 8805                      MOV     [DI],AL
+ 03E0 47                        INC     DI
+ 03E1 49                        DEC     CX
+ 03E2 C3                FC2:    RET
 
                         ;-----------------------------------------------------------------------
                         ; UPCASE: fold a lower case letter in AL to upper case. Other values do
                         ;         not change.
                         ;-----------------------------------------------------------------------
- 02ED 3C61              UPCASE: CMP     AL,'a'
- 02EF 7206         02F7         JB      UC2
- 02F1 3C7A                      CMP     AL,'z'
- 02F3 7702         02F7         JA      UC2
- 02F5 2C20                      SUB     AL,'a'-'A'
- 02F7 C3                UC2:    RET
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  14
+
+
+ 03E3 3C61              UPCASE: CMP     AL,'a'
+ 03E5 7206         03ED         JB      UC2
+ 03E7 3C7A                      CMP     AL,'z'
+ 03E9 7702         03ED         JA      UC2
+ 03EB 2C20                      SUB     AL,'a'-'A'
+ 03ED C3                UC2:    RET
 
                         ;-----------------------------------------------------------------------
                         ; LEGAL: CY set if CP/M cannot put the character in AL in a name.
@@ -584,55 +731,59 @@
                         ; byte with bit 7 set are bad too, because CP/M keeps the file
                         ; attributes in bit 7. R checks these ranges first, then ILLCHR.
                         ;-----------------------------------------------------------------------
- 02F8 3C21              LEGAL:  CMP     AL,21H          ; a space, or below
- 02FA 7216         0312         JB      LGBAD
- 02FC 3C7F                      CMP     AL,7FH          ; DEL, or bit 7 set
- 02FE 7312         0312         JAE     LGBAD
- 0300 BB1501                    MOV     BX,OFFSET ILLCHR
- 0303 803F00            LG1:    CMP     BYTE PTR [BX],0
- 0306 7408         0310         JZ      LGOK            ; the end of the table: it is legal
- 0308 3A07                      CMP     AL,[BX]
- 030A 7406         0312         JZ      LGBAD
- 030C 43                        INC     BX
- 030D E9F3FF       0303         JMP     LG1
- 0310 F8                LGOK:   CLC
- 0311 C3                        RET
- 0312 F9                LGBAD:  STC
- 0313 C3                        RET
+ 03EE 3C21              LEGAL:  CMP     AL,21H          ; a space, or below
+ 03F0 7216         0408         JB      LGBAD
+ 03F2 3C7F                      CMP     AL,7FH          ; DEL, or bit 7 set
+ 03F4 7312         0408         JAE     LGBAD
+ 03F6 BB3A01                    MOV     BX,OFFSET ILLCHR
+ 03F9 803F00            LG1:    CMP     BYTE PTR [BX],0
+ 03FC 7408         0406         JZ      LGOK            ; the end of the table: it is legal
+ 03FE 3A07                      CMP     AL,[BX]
+ 0400 7406         0408         JZ      LGBAD
+ 0402 43                        INC     BX
+ 0403 E9F3FF       03F9         JMP     LG1
+ 0406 F8                LGOK:   CLC
+ 0407 C3                        RET
+ 0408 F9                LGBAD:  STC
+ 0409 C3                        RET
 
                         ;=======================================================================
                         ; MESSAGES TO THE USER
                         ;=======================================================================
-CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  12
-
-
 
                         ; "R: SRC/FOO.ASM -> B:FOO.ASM"
- 0314 BA4E03            SAYXFR: MOV     DX,OFFSET MPFX
- 0317 E8BB00       03D5         CALL    PRINT
- 031A BE7205                    MOV     SI,OFFSET HNAME
- 031D E85D00       037D         CALL    PSTR
- 0320 BA5203                    MOV     DX,OFFSET MARROW
- 0323 E8AF00       03D5         CALL    PRINT
- 0326 E86200       038B         CALL    PRFCB
- 0329 E9AE00       03DA         JMP     CRLF
+ 040A BA5C04            SAYXFR: MOV     DX,OFFSET MPFX
+ 040D E8C800       04D8         CALL    PRINT
+ 0410 BED806                    MOV     SI,OFFSET HNAME
+ 0413 E86A00       0480         CALL    PSTR
+ 0416 BA6004                    MOV     DX,OFFSET MARROW
+ 0419 E8BC00       04D8         CALL    PRINT
+ 041C E86F00       048E         CALL    PRFCB
+ 041F 803EAC0600                CMP     AUTO,0
+ 0424 7406         042C         JZ      SX1
+ 0426 BA6504                    MOV     DX,OFFSET MBYEXT ; " (text, by extension)"
+ 0429 E8AC00       04D8         CALL    PRINT
+ 042C E9AE00       04DD SX1:    JMP     CRLF
 
                         ; "12 records, 1493 bytes"
- 032C A14805            SAYREC: MOV     AX,RECS
- 032F BA0000                    MOV     DX,0
- 0332 E82000       0355         CALL    PRDEC
- 0335 BA5703                    MOV     DX,OFFSET MRECS ; " records, "
- 0338 E89A00       03D5         CALL    PRINT
- 033B A14A05                    MOV     AX,BYTESL       ; the bytes from the host
- 033E 8B164C05                  MOV     DX,BYTESH
- 0342 E81000       0355         CALL    PRDEC
- 0345 BA6203                    MOV     DX,OFFSET MBYTES ; " bytes",CR,LF
- 0348 E98A00       03D5         JMP     PRINT
+ 042F A1AE06            SAYREC: MOV     AX,RECS
+ 0432 BA0000                    MOV     DX,0
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  15
+
+
+ 0435 E82000       0458         CALL    PRDEC
+ 0438 BA7B04                    MOV     DX,OFFSET MRECS ; " records, "
+ 043B E89A00       04D8         CALL    PRINT
+ 043E A1B006                    MOV     AX,BYTESL       ; the bytes written to CP/M
+ 0441 8B16B206                  MOV     DX,BYTESH
+ 0445 E81000       0458         CALL    PRDEC
+ 0448 BA8604                    MOV     DX,OFFSET MBYTES ; " bytes",CR,LF
+ 044B E98A00       04D8         JMP     PRINT
 
                         ; ADDBYT: add AX to the 32-bit count BYTESH:BYTESL.
- 034B 01064A05          ADDBYT: ADD     BYTESL,AX
- 034F 83164C0500                ADC     BYTESH,0
- 0354 C3                        RET
+ 044E 0106B006          ADDBYT: ADD     BYTESL,AX
+ 0452 8316B20600                ADC     BYTESH,0
+ 0457 C3                        RET
 
                         ;-----------------------------------------------------------------------
                         ; PRDEC: print DX:AX (32 bits) in decimal. The digits go into a buffer
@@ -640,114 +791,118 @@
                         ; digit is two 16-bit divides: the high word, then the remainder and the
                         ; low word, so no quotient overflows.
                         ;-----------------------------------------------------------------------
- 0355 BF1F06            PRDEC:  MOV     DI,OFFSET NUMEND
- 0358 C60524                    MOV     BYTE PTR [DI],'$'
- 035B BB0A00                    MOV     BX,10
- 035E 4F                PD1:    DEC     DI
- 035F 8BC8                      MOV     CX,AX           ; CX = the low word
- 0361 8BC2                      MOV     AX,DX
- 0363 BA0000                    MOV     DX,0
- 0366 F7F3                      DIV     BX              ; AX = high/10, DX = high MOD 10
- 0368 91                        XCHG    AX,CX           ; CX = the new high word, AX = the low word
- 0369 F7F3                      DIV     BX              ; AX = (rem*65536 + low)/10, DX = the digit
- 036B 80C230                    ADD     DL,'0'
- 036E 8815                      MOV     [DI],DL
- 0370 8BD1                      MOV     DX,CX           ; DX:AX = the quotient
- 0372 8BC8                      MOV     CX,AX
- 0374 0BCA                      OR      CX,DX
- 0376 75E6         035E         JNZ     PD1
- 0378 8BD7                      MOV     DX,DI           ; the first digit
- 037A E95800       03D5         JMP     PRINT
-CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  13
-
-
+ 0458 BFC607            PRDEC:  MOV     DI,OFFSET NUMEND
+ 045B C60524                    MOV     BYTE PTR [DI],'$'
+ 045E BB0A00                    MOV     BX,10
+ 0461 4F                PD1:    DEC     DI
+ 0462 8BC8                      MOV     CX,AX           ; CX = the low word
+ 0464 8BC2                      MOV     AX,DX
+ 0466 BA0000                    MOV     DX,0
+ 0469 F7F3                      DIV     BX              ; AX = high/10, DX = high MOD 10
+ 046B 91                        XCHG    AX,CX           ; CX = the new high word, AX = the low word
+ 046C F7F3                      DIV     BX              ; AX = (rem*65536 + low)/10, DX = the digit
+ 046E 80C230                    ADD     DL,'0'
+ 0471 8815                      MOV     [DI],DL
+ 0473 8BD1                      MOV     DX,CX           ; DX:AX = the quotient
+ 0475 8BC8                      MOV     CX,AX
+ 0477 0BCA                      OR      CX,DX
+ 0479 75E6         0461         JNZ     PD1
+ 047B 8BD7                      MOV     DX,DI           ; the first digit
+ 047D E95800       04D8         JMP     PRINT
 
                         ; PSTR: print the string at SI.
- 037D 8A04              PSTR:   MOV     AL,[SI]
- 037F 0AC0                      OR      AL,AL
- 0381 7407         038A         JZ      PSTR2
- 0383 E84200       03C8         CALL    PUTCH
- 0386 46                        INC     SI
- 0387 E9F3FF       037D         JMP     PSTR
- 038A C3                PSTR2:  RET
+ 0480 8A04              PSTR:   MOV     AL,[SI]
+ 0482 0AC0                      OR      AL,AL
+ 0484 7407         048D         JZ      PSTR2
+ 0486 E84200       04CB         CALL    PUTCH
+ 0489 46                        INC     SI
+ 048A E9F3FF       0480         JMP     PSTR
+ 048D C3                PSTR2:  RET
 
                         ; PRFCB: print the FCB as "d:NAME.EXT".
- 038B A04E05            PRFCB:  MOV     AL,FCB
- 038E 0AC0                      OR      AL,AL
- 0390 740A         039C         JZ      PF1             ; drive 0 = the current drive: no letter
- 0392 0440                      ADD     AL,'A'-1
- 0394 E83100       03C8         CALL    PUTCH
- 0397 B03A                      MOV     AL,':'
- 0399 E82C00       03C8         CALL    PUTCH
- 039C BE4F05            PF1:    MOV     SI,OFFSET FCB+1
- 039F B90800                    MOV     CX,8
- 03A2 E81600       03BB         CALL    PFLD
- 03A5 803E570520                CMP     FCB+9,' '
- 03AA 740E         03BA         JZ      PF2             ; no extension
- 03AC B02E                      MOV     AL,'.'
- 03AE E81700       03C8         CALL    PUTCH
- 03B1 BE5705                    MOV     SI,OFFSET FCB+9
- 03B4 B90300                    MOV     CX,3
- 03B7 E80100       03BB         CALL    PFLD
- 03BA C3                PF2:    RET
+ 048E A0B406            PRFCB:  MOV     AL,FCB
+ 0491 0AC0                      OR      AL,AL
+ 0493 740A         049F         JZ      PF1             ; drive 0 = the current drive: no letter
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  16
+
+
+ 0495 0440                      ADD     AL,'A'-1
+ 0497 E83100       04CB         CALL    PUTCH
+ 049A B03A                      MOV     AL,':'
+ 049C E82C00       04CB         CALL    PUTCH
+ 049F BEB506            PF1:    MOV     SI,OFFSET FCB+1
+ 04A2 B90800                    MOV     CX,8
+ 04A5 E81600       04BE         CALL    PFLD
+ 04A8 803EBD0620                CMP     FCB+9,' '
+ 04AD 740E         04BD         JZ      PF2             ; no extension
+ 04AF B02E                      MOV     AL,'.'
+ 04B1 E81700       04CB         CALL    PUTCH
+ 04B4 BEBD06                    MOV     SI,OFFSET FCB+9
+ 04B7 B90300                    MOV     CX,3
+ 04BA E80100       04BE         CALL    PFLD
+ 04BD C3                PF2:    RET
 
                         ; PFLD: print CX characters at SI, and skip the pad spaces.
- 03BB 8A04              PFLD:   MOV     AL,[SI]
- 03BD 3C20                      CMP     AL,' '
- 03BF 7403         03C4         JZ      PFL2
- 03C1 E80400       03C8         CALL    PUTCH
- 03C4 46                PFL2:   INC     SI
- 03C5 E2F4         03BB         LOOP    PFLD
- 03C7 C3                        RET
+ 04BE 8A04              PFLD:   MOV     AL,[SI]
+ 04C0 3C20                      CMP     AL,' '
+ 04C2 7403         04C7         JZ      PFL2
+ 04C4 E80400       04CB         CALL    PUTCH
+ 04C7 46                PFL2:   INC     SI
+ 04C8 E2F4         04BE         LOOP    PFLD
+ 04CA C3                        RET
 
                         ; PUTCH: print the character in AL. Keeps CX, SI and DI.
- 03C8 51                PUTCH:  PUSH    CX
- 03C9 56                        PUSH    SI
- 03CA 57                        PUSH    DI
- 03CB 8AD0                      MOV     DL,AL
- 03CD B102                      MOV     CL,CONOUT
- 03CF CDE0                      INT     224
- 03D1 5F                        POP     DI
- 03D2 5E                        POP     SI
- 03D3 59                        POP     CX
- 03D4 C3                        RET
+ 04CB 51                PUTCH:  PUSH    CX
+ 04CC 56                        PUSH    SI
+ 04CD 57                        PUSH    DI
+ 04CE 8AD0                      MOV     DL,AL
+ 04D0 B102                      MOV     CL,CONOUT
+ 04D2 CDE0                      INT     224
+ 04D4 5F                        POP     DI
+ 04D5 5E                        POP     SI
+ 04D6 59                        POP     CX
+ 04D7 C3                        RET
 
                         ; PRINT: print the '$' string at DX.
-CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  14
+ 04D8 B109              PRINT:  MOV     CL,PRSTR
+ 04DA CDE0                      INT     224
+ 04DC C3                        RET
 
-
- 03D5 B109              PRINT:  MOV     CL,PRSTR
- 03D7 CDE0                      INT     224
- 03D9 C3                        RET
-
- 03DA BA6F03            CRLF:   MOV     DX,OFFSET MCRLF
- 03DD E9F5FF       03D5         JMP     PRINT
+ 04DD BA9304            CRLF:   MOV     DX,OFFSET MCRLF
+ 04E0 E9F5FF       04D8         JMP     PRINT
 
                         ;=======================================================================
                         ; ERRORS
                         ;=======================================================================
- 03E0 BA8B01            USAGE:  MOV     DX,OFFSET MUSAGE
- 03E3 E8EFFF       03D5         CALL    PRINT
- 03E6 E97EFC       0067         JMP     EXIT
+ 04E3 BAB001            USAGE:  MOV     DX,OFFSET MUSAGE
+ 04E6 E8EFFF       04D8         CALL    PRINT
+ 04E9 E97BFB       0067         JMP     EXIT
 
- 03E9 BA7203            EWILD:  MOV     DX,OFFSET MEWILD
- 03EC E8E6FF       03D5         CALL    PRINT
- 03EF E975FC       0067         JMP     EXIT
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  17
 
- 03F2 BA2B04            EWORD:  MOV     DX,OFFSET MEWORD
- 03F5 E8DDFF       03D5         CALL    PRINT
- 03F8 E96CFC       0067         JMP     EXIT
+
+ 04EC BA9604            EWILD:  MOV     DX,OFFSET MEWILD
+ 04EF E8E6FF       04D8         CALL    PRINT
+ 04F2 E972FB       0067         JMP     EXIT
+
+ 04F5 BA4F05            EWORD:  MOV     DX,OFFSET MEWORD
+ 04F8 E8DDFF       04D8         CALL    PRINT
+ 04FB E969FB       0067         JMP     EXIT
+
+ 04FE BA6805            EBADSW: MOV     DX,OFFSET MEBADSW
+ 0501 E8D4FF       04D8         CALL    PRINT
+ 0504 E960FB       0067         JMP     EXIT
 
                         ; ENODIR, EDISK and ECLOSE come from inside ONE (EDISK from inside COPY,
                         ; which ONE called), so ESAY returns, with CY set.
- 03FB BADD03            ENODIR: MOV     DX,OFFSET MENODIR
- 03FE E90900       040A         JMP     ESAY
- 0401 BAFE03            EDISK:  MOV     DX,OFFSET MEDISK
- 0404 E90300       040A         JMP     ESAY
- 0407 BA4404            ECLOSE: MOV     DX,OFFSET MECLOSE
- 040A E8C8FF       03D5 ESAY:   CALL    PRINT
- 040D F9                        STC
- 040E C3                        RET
+ 0507 BA0105            ENODIR: MOV     DX,OFFSET MENODIR
+ 050A E90900       0516         JMP     ESAY
+ 050D BA2205            EDISK:  MOV     DX,OFFSET MEDISK
+ 0510 E90300       0516         JMP     ESAY
+ 0513 BAA105            ECLOSE: MOV     DX,OFFSET MECLOSE
+ 0516 E8BFFF       04D8 ESAY:   CALL    PRINT
+ 0519 F9                        STC
+ 051A C3                        RET
 
                         ;=======================================================================
                         ; DATA. The base page is at DS:0000; the program's data starts at 0100H.
@@ -764,26 +919,37 @@
       535442524944
       474500
 
+                        ; EXTTAB: the text extensions (see the header), the same as in W. Three
+                        ; characters each, and a 0 ends the table.
+ 0115 41534D4D4143      EXTTAB  DB      'ASM','MAC','Z80','HEX','PRN'
+      5A3830484558
+      50524E
+ 0124 4C535453594D              DB      'LST','SYM','INC','SUB','TXT'
+      494E43535542
+      545854
+ 0133 413836483836              DB      'A86','H86'
+ 0139 00                        DB      0
+
                         ; The printable characters that CP/M does not store in a name. LEGAL
                         ; checks a space, a control character and DEL and up before this table.
                         ; 5CH is the backslash and 2FH the slash. BASENM removed the path first.
- 0115 3C3E2E2C          ILLCHR  DB      '<>.,'
-CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  15
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  18
 
 
- 0119 3B                        DB      3BH             ; ';'
- 011A 3A3D3F2A5B5D              DB      ':=?*[]|'
+ 013A 3C3E2E2C          ILLCHR  DB      '<>.,'
+ 013E 3B                        DB      3BH             ; ';'
+ 013F 3A3D3F2A5B5D              DB      ':=?*[]|'
       7C
- 0121 5C2F00                    DB      5CH,2FH,0
+ 0146 5C2F00                    DB      5CH,2FH,0
 
- 0124 0D0A523A206E      MNOHB   DB      CR,LF,'R: no hostbridge board at port B0H.',CR,LF
+ 0149 0D0A523A206E      MNOHB   DB      CR,LF,'R: no hostbridge board at port B0H.',CR,LF
       6F20686F7374
       627269646765
       20626F617264
       20617420706F
       727420423048
       2E0D0A
- 014B 416464206120              DB      'Add a hostbridge board to the machine, or set its port'
+ 0170 416464206120              DB      'Add a hostbridge board to the machine, or set its port'
       686F73746272
       696467652062
       6F6172642074
@@ -792,10 +958,10 @@
       652C206F7220
       736574206974
       7320706F7274
- 0181 20746F204230              DB      ' to B0.',CR,LF,'$'
+ 01A6 20746F204230              DB      ' to B0.',CR,LF,'$'
       2E0D0A24
 
- 018B 0D0A52202D2D      MUSAGE  DB      CR,LF,'R -- copy a file from the host into CP/M.  (1.3, 8086)'
+ 01B0 0D0A52202D2D      MUSAGE  DB      CR,LF,'R -- copy a file from the host into CP/M.  (1.4, 8086)'
       20636F707920
       612066696C65
       2066726F6D20
@@ -803,32 +969,34 @@
       737420696E74
       6F2043502F4D
       2E202028312E
-      332C20383038
+      342C20383038
       3629
- 01C3 0D0A0D0A                  DB      CR,LF,CR,LF
- 01C7 20202052203C              DB      '   R <hostfile> [cpmfile]',CR,LF
+ 01E8 0D0A0D0A                  DB      CR,LF,CR,LF
+ 01EC 20202052203C              DB      '   R <hostfile> [cpmfile] [B|T]',CR,LF
       686F73746669
       6C653E205B63
       706D66696C65
+      5D205B427C54
       5D0D0A
- 01E2 20202052203C              DB      '   R <pattern>',CR,LF,CR,LF
+ 020D 20202052203C              DB      '   R <pattern> [B|T]',CR,LF,CR,LF
       706174746572
-      6E3E0D0A0D0A
- 01F4 4578616D706C              DB      'Examples',CR,LF
+      6E3E205B427C
+      545D0D0A0D0A
+ 0225 4578616D706C              DB      'Examples',CR,LF
       65730D0A
- 01FE 202020522046              DB      '   R FOO.ASM            host FOO.ASM -> CP/M FOO.ASM',CR,LF
+ 022F 202020522046              DB      '   R FOO.ASM            host FOO.ASM -> CP/M FOO.ASM',CR,LF
       4F4F2E41534D
       202020202020
       202020202020
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  19
+
+
       686F73742046
       4F4F2E41534D
       202D3E204350
-CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  16
-
-
       2F4D20464F4F
       2E41534D0D0A
- 0234 202020522046              DB      '   R FOO.ASM B:BAR.ASM  ...to B:, under another name',CR,LF
+ 0265 202020522046              DB      '   R FOO.ASM B:BAR.ASM  ...to B:, under another name',CR,LF
       4F4F2E41534D
       20423A424152
       2E41534D2020
@@ -837,7 +1005,7 @@
       64657220616E
       6F7468657220
       6E616D650D0A
- 026A 202020522053              DB      '   R SRC/FOO.ASM        out of a subdirectory of hostdir',CR,LF
+ 029B 202020522053              DB      '   R SRC/FOO.ASM        out of a subdirectory of hostdir',CR,LF
       52432F464F4F
       2E41534D2020
       202020202020
@@ -847,27 +1015,69 @@
       6F7279206F66
       20686F737464
       69720D0A
- 02A4 20202052202A              DB      '   R *.ASM              every match',CR,LF,CR,LF
+ 02D5 20202052202A              DB      '   R *.ASM              every match',CR,LF
       2E41534D2020
       202020202020
       202020202020
       657665727920
       6D617463680D
+      0A
+ 02FA 202020522046              DB      '   R FOO.DAT T          text: a lone LF becomes CR LF',CR,LF,CR,LF
+      4F4F2E444154
+      205420202020
+      202020202020
+      746578743A20
+      61206C6F6E65
+      204C46206265
+      636F6D657320
+      4352204C460D
       0A0D0A
- 02CB 46696C657320              DB      'Files are copied BYTE FOR BYTE. The last CP/M record is'
-      61726520636F
-      706965642042
-      59544520464F
-      522042595445
-      2E2054686520
-      6C6173742043
-      502F4D207265
-      636F72642069
-      73
- 0302 207061646465              DB      ' padded with ^Z.',CR,LF
-      642077697468
-      205E5A2E0D0A
- 0314 48444952206C              DB      'HDIR lists what is on the host. W copies the other way.'
+ 0333 4220636F7069              DB      'B copies every byte. T makes CP/M line ends and stops at'
+      657320657665
+      727920627974
+      652E2054206D
+      616B65732043
+      502F4D206C69
+      6E6520656E64
+      7320616E6420
+      73746F707320
+      6174
+ 036B 207468652066              DB      ' the first ^Z.',CR,LF
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  20
+
+
+      69727374205E
+      5A2E0D0A
+ 037B 57697468206E              DB      'With neither, the extension decides. These are text:',CR,LF
+      656974686572
+      2C2074686520
+      657874656E73
+      696F6E206465
+      63696465732E
+      205468657365
+      206172652074
+      6578743A0D0A
+ 03B1 20202041534D              DB      '   ASM MAC Z80 HEX PRN LST SYM INC SUB TXT A86 H86',CR,LF
+      204D4143205A
+      383020484558
+      2050524E204C
+      53542053594D
+      20494E432053
+      554220545854
+      204138362048
+      38360D0A
+ 03E5 457665727920              DB      'Every other file, a .CMD included, is copied byte for byte.'
+      6F7468657220
+      66696C652C20
+      61202E434D44
+      20696E636C75
+      6465642C2069
+      7320636F7069
+      656420627974
+      6520666F7220
+      627974652E
+ 0420 0D0A                      DB      CR,LF
+ 0422 48444952206C              DB      'HDIR lists what is on the host. W copies the other way.'
       697374732077
       686174206973
       206F6E207468
@@ -877,21 +1087,25 @@
       6865206F7468
       657220776179
       2E
- 034B 0D0A24                    DB      CR,LF,'$'
-CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  17
+ 0459 0D0A24                    DB      CR,LF,'$'
 
-
-
- 034E 523A2024          MPFX    DB      'R: $'
- 0352 202D3E2024        MARROW  DB      ' -> $'
- 0357 207265636F72      MRECS   DB      ' records, $'
+ 045C 523A2024          MPFX    DB      'R: $'
+ 0460 202D3E2024        MARROW  DB      ' -> $'
+ 0465 202874657874      MBYEXT  DB      ' (text, by extension)$'
+      2C2062792065
+      7874656E7369
+      6F6E2924
+ 047B 207265636F72      MRECS   DB      ' records, $'
       64732C2024
- 0362 206279746573      MBYTES  DB      ' bytes',CR,LF,'$'
-      0D0A24
- 036B 523A2024          MERR    DB      'R: $'
- 036F 0D0A24            MCRLF   DB      CR,LF,'$'
+ 0486 206279746573      MBYTES  DB      ' bytes',CR,LF,'$'
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  21
 
- 0372 523A20612077      MEWILD  DB      'R: a wildcard copies each file under its own name -- so a'
+
+      0D0A24
+ 048F 523A2024          MERR    DB      'R: $'
+ 0493 0D0A24            MCRLF   DB      CR,LF,'$'
+
+ 0496 523A20612077      MEWILD  DB      'R: a wildcard copies each file under its own name -- so a'
       696C64636172
       6420636F7069
       657320656163
@@ -901,7 +1115,7 @@
       776E206E616D
       65202D2D2073
       6F2061
- 03AB 207365636F6E              DB      ' second name',CR,LF,'   cannot mean anything. Drop it.'
+ 04CF 207365636F6E              DB      ' second name',CR,LF,'   cannot mean anything. Drop it.'
       64206E616D65
       0D0A20202063
       616E6E6F7420
@@ -909,14 +1123,14 @@
       6E797468696E
       672E2044726F
       702069742E
- 03DA 0D0A24                    DB      CR,LF,'$'
- 03DD 523A20746865      MENODIR DB      'R: the CP/M directory is full.',CR,LF,'$'
+ 04FE 0D0A24                    DB      CR,LF,'$'
+ 0501 523A20746865      MENODIR DB      'R: the CP/M directory is full.',CR,LF,'$'
       2043502F4D20
       646972656374
       6F7279206973
       2066756C6C2E
       0D0A24
- 03FE 523A20746865      MEDISK  DB      'R: the CP/M disk is full, or is read-only.',CR,LF,'$'
+ 0522 523A20746865      MEDISK  DB      'R: the CP/M disk is full, or is read-only.',CR,LF,'$'
       2043502F4D20
       6469736B2069
       732066756C6C
@@ -924,22 +1138,32 @@
       732072656164
       2D6F6E6C792E
       0D0A24
- 042B 523A2061206E      MEWORD  DB      'R: a name is too long.',CR,LF,'$'
+ 054F 523A2061206E      MEWORD  DB      'R: a name is too long.',CR,LF,'$'
       616D65206973
       20746F6F206C
       6F6E672E0D0A
       24
- 0444 523A20636F75      MECLOSE DB      'R: could not close the CP/M file.',CR,LF,'$'
+ 0568 523A20746865      MEBADSW DB      'R: the switch is B (every byte) or T (CP/M line ends).'
+      207377697463
+      682069732042
+      202865766572
+      792062797465
+      29206F722054
+      202843502F4D
+      206C696E6520
+      656E6473292E
+ 059E 0D0A24                    DB      CR,LF,'$'
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  22
+
+
+ 05A1 523A20636F75      MECLOSE DB      'R: could not close the CP/M file.',CR,LF,'$'
       6C64206E6F74
       20636C6F7365
       207468652043
-CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  18
-
-
       502F4D206669
       6C652E0D0A24
 
- 0468 523A20616E6F      MBUSY   DB      'R: another user has the host bridge. Waiting...',CR,LF,'$'
+ 05C5 523A20616E6F      MBUSY   DB      'R: another user has the host bridge. Waiting...',CR,LF,'$'
       746865722075
       736572206861
       732074686520
@@ -951,45 +1175,53 @@
 
                         ; The MP/M-86 queue that LOCK and UNLOCK use (Programmer's Guide
                         ; Figures 6-8 and 6-9).
- 049A 00000000          MXQD    DW      0,0             ; QD: internal, zero
- 049E 0100                      DW      0001H           ; flags: mutual exclusion
- 04A0 4D58686F7374              DB      'MXhostbr'      ; the name: all 8 bytes count
+ 05F7 00000000          MXQD    DW      0,0             ; QD: internal, zero
+ 05FB 0100                      DW      0001H           ; flags: mutual exclusion
+ 05FD 4D58686F7374              DB      'MXhostbr'      ; the name: all 8 bytes count
       6272
- 04A8 0000                      DW      0               ; MSGLEN: a message of zero length
- 04AA 0100                      DW      1               ; NMSGS: one message
- 04AC 000000000000              DW      0,0,0,0         ; internal, zero
+ 0605 0000                      DW      0               ; MSGLEN: a message of zero length
+ 0607 0100                      DW      1               ; NMSGS: one message
+ 0609 000000000000              DW      0,0,0,0         ; internal, zero
       0000
- 04B4 0000                      DW      0               ; BUFFER: 0 from a transient program
- 04B6 0000              MXQPB   DW      0               ; QPB: reserved, set by OPEN QUEUE
- 04B8 0000                      DW      0               ; the queue ID, set by OPEN QUEUE
- 04BA 0100                      DW      1               ; NMSGS: one message a read or a write
- 04BC B604                      DW      OFFSET MXQPB    ; BUFFER: the message has no bytes
- 04BE 4D58686F7374              DB      'MXhostbr'
+ 0611 0000                      DW      0               ; BUFFER: 0 from a transient program
+ 0613 0000              MXQPB   DW      0               ; QPB: reserved, set by OPEN QUEUE
+ 0615 0000                      DW      0               ; the queue ID, set by OPEN QUEUE
+ 0617 0100                      DW      1               ; NMSGS: one message a read or a write
+ 0619 1306                      DW      OFFSET MXQPB    ; BUFFER: the message has no bytes
+ 061B 4D58686F7374              DB      'MXhostbr'
       6272
- 04C6 FF                MXMADE  DB      0FFH            ; 0 = this program made the queue
- 04C7 00                MXHELD  DB      0               ; 1 = this program has the message
+ 0623 FF                MXMADE  DB      0FFH            ; 0 = this program made the queue
+ 0624 00                MXHELD  DB      0               ; 1 = this program has the message
 
                         ;---- variables --------------------------------------------------------
- 04C8                   BUF     RB      RECLEN          ; the DMA buffer: one CP/M record
- 0548                   RECS    RW      1               ; records written to CP/M
- 054A                   BYTESL  RW      1               ; the host byte count, 32 bits: the low
- 054C                   BYTESH  RW      1               ; word and the high word
- 054E                   FCB     RB      36              ; R's own FCB, not the CCP's at 5CH
- 0572                   HNAME   RB      HNMAX+1         ; the host name, the pattern, or a match
- 05B3                   CNAME   RB      HNMAX+1         ; the CP/M name, if the user gave one. MKFCB
-                                                        ; cuts it to 8.3.
- 05F4                   IDBUF   RB      IDMAX+1         ; the board's signature
- 0615                   NUMBUF  RB      10              ; 4294967295 is 10 digits
- 061F                   NUMEND  RB      1               ; PRDEC ends here
+ 0625                   BUF     RB      RECLEN          ; the DMA buffer: one CP/M record
+ 06A5                   BUFP    RW      1               ; the next free byte in BUF (PUTB)
+ 06A7                   BUFN    RW      1               ; the free bytes left in BUF
+ 06A9                   MODE    RB      1               ; the switch, when one was given (PARSE)
+ 06AA                   MODSET  RB      1               ; 1 = a switch was given (PARSE)
+ 06AB                   XMODE   RB      1               ; B or T for this file (PICKMD)
+ 06AC                   AUTO    RB      1               ; 1 = the extension chose T
+ 06AD                   PREVCR  RB      1               ; 1 = the last byte stored was a CR
+ 06AE                   RECS    RW      1               ; records written to CP/M
+ 06B0                   BYTESL  RW      1               ; the bytes written, 32 bits: the low
+ 06B2                   BYTESH  RW      1               ; word and the high word
+ 06B4                   FCB     RB      36              ; R's own FCB, not the CCP's at 5CH
+ 06D8                   HNAME   RB      HNMAX+1         ; the host name, the pattern, or a match
+ 0719                   CNAME   RB      HNMAX+1         ; the CP/M name, if the user gave one. MKFCB
+CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  23
 
- 0620                           RW      64              ; the stack
- 06A0                   STACK   RB      1
- 06A1 00                        DB      0               ; an end byte, so GENCMD keeps all of the
+
+                                                        ; cuts it to 8.3.
+ 075A                   TOK3    RB      HNMAX+1         ; the third word: the switch
+ 079B                   IDBUF   RB      IDMAX+1         ; the board's signature
+ 07BC                   NUMBUF  RB      10              ; 4294967295 is 10 digits
+ 07C6                   NUMEND  RB      1               ; PRDEC ends here
+
+ 07C7                           RW      64              ; the stack
+ 0847                   STACK   RB      1
+ 0848 00                        DB      0               ; an end byte, so GENCMD keeps all of the
                                                         ; data segment (as in DRI's RANDOM.A86)
                                 END
 
-CP/M ASM86 1.1  SOURCE: R.A86                                                                                PAGE  19
 
-
-
-END OF ASSEMBLY.  NUMBER OF ERRORS:   0.  USE FACTOR:  4%
+END OF ASSEMBLY.  NUMBER OF ERRORS:   0.  USE FACTOR:  5%

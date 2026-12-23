@@ -90,7 +90,7 @@ and `END OF ASSEMBLY`. `Z80.LIB` must be on the same disk as the source.
 
 ## Disk space
 
-The disk in `examples/cpm22` has about 488K free (`STAT`). One build makes two or three files
+The disk in `examples/cpm22` has about 486K free (`STAT`). One build makes two or three files
 beside the source. When the disk is full, `ASM` prints `OUTPUT FILE WRITE ERROR`, and the
 `.HEX` file is empty or not complete.
 

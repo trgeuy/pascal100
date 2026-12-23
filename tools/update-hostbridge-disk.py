@@ -6,6 +6,7 @@ usage: tools/update-hostbridge-disk.py <machine.toml> <COM|CMD> <prompt> [option
     --mpm            MP/M: SET [RW] first, then SET [SYS,RO] and SYNC, and let MP/M write its
                      cache before the simulator stops (SYNC prints its prompt first).
     --progs=R,W      only these programs (the default is R,W,HDIR).
+    --drives=A,F     put them on each of these CP/M drives (the default is the current drive).
     --power-on       boot from the processor's own reset address (an 8086 at FFFF0, the
                      CPU 86/87), not `run from 0`, which suits an 8080/8085/Z80 boot ROM.
 
@@ -15,6 +16,10 @@ Run it in the folder of the machine file; the disks are the files that it mounts
                               cpm22-console.toml COM "A>" cpm22k-64k.dsk
     cd examples/cpm86   && python3 -I ../../tools/update-hostbridge-disk.py \\
                               cpm86-console.toml CMD "A>" --power-on cpm86-11.dsk
+    cd examples/cpm8-16 && python3 -I ../../tools/update-hostbridge-disk.py \\
+                              cpm816-console.toml CMD "A>" --drives=A,F cpm816pd-boot.dsk q540.dsk
+    cd examples/cdos8-16 && python3 -I ../../tools/update-hostbridge-disk.py \\
+                              cdos816-console.toml CMD "0A>" --mpm cdos816.dsk
     cd examples/mpm8-16 && python3 -I ../../tools/update-hostbridge-disk.py \\
                               mpm816-console.toml CMD "0A>" --mpm mpm816-boot.dsk m20.dsk
 
@@ -25,12 +30,13 @@ on. The machine needs a hostbridge board (hostdir "" = the folder it starts in).
 
 WHAT IT PROVES. It works on copies in a temporary folder. After the install it boots the
 written copy again, from cold, and W sends each program back out to the host. Only if every
-one is byte-identical to cpm/hostbridge/ are the disks replaced. Otherwise the disks are not
+one, on each drive, is byte-identical to cpm/hostbridge/ are the disks replaced. Otherwise the disks are not
 touched, and the transcripts and the temporary folder are kept.
 
 The machine runs under --mcp: PASCAL100 names the binary, or build/pascal100 is used.
-Written 2026-11-15; it updated the cpm22, ai-mcp, cpm86, cpm8-16 and mpm8-16 example disks and
-disks/compupro-disk1/cpm22/CPM.DSK.
+Written 2026-11-15; it updated the cpm22, ai-mcp, cpm86, cpm8-16, mpm8-16 and cdos8-16 example
+disks and disks/compupro-disk1/cpm22/CPM.DSK. The two disks that no console machine file mounts
+under their own name (cdos816-mono.dsk, CPM.DSK) need a copy of one with the `mount` line changed.
 """
 import json
 import os
@@ -50,9 +56,12 @@ toml, ext, prompt = args[0], args[1], args[2]
 mpm = "--mpm" in args
 power_on = "--power-on" in args
 progs = ["R", "W", "HDIR"]
+drives = [""]  # "" = the current drive
 for a in args:
     if a.startswith("--progs="):
         progs = a[len("--progs="):].split(",")
+    if a.startswith("--drives="):
+        drives = [d + ":" for d in a[len("--drives="):].split(",")]
 disks = [a for a in args[3:] if not a.startswith("--")]
 if not disks:
     sys.exit(__doc__)
@@ -107,30 +116,30 @@ for p in progs:
 boot_ms = 120000 if mpm else 60000
 install = []
 if mpm:
-    install += [f"SET {p}.{ext} [RW]" for p in progs]
-install += [f"R {p}.{ext}" for p in progs]
+    install += [f"SET {d}{p}.{ext} [RW]" for d in drives for p in progs]
+install += [f"R {p}.{ext} {d}{p}.{ext}" for d in drives for p in progs]
 if mpm:
-    install += [f"SET {p}.{ext} [SYS,RO]" for p in progs] + ["SYNC"]
+    install += [f"SET {d}{p}.{ext} [SYS,RO]" for d in drives for p in progs] + ["SYNC"]
 out1 = session(stage, install, boot_ms)
 
 os.mkdir(os.path.join(stage, "back"))
-verify = [f"W {p}.{ext} BACK/{p}.{ext}" for p in progs]
+verify = [f"W {d}{p}.{ext} BACK/{d[:1]}{p}.{ext}" for d in drives for p in progs]
 if mpm:
-    verify += [f"DIR {p}.{ext} [SYS]" for p in progs] + ["SYNC"]
+    verify += [f"DIR {d}{p}.{ext} [SYS]" for d in drives for p in progs] + ["SYNC"]
 out2 = session(stage, verify, boot_ms)
 
 ok = True
-for p in progs:
-    back = os.path.join(stage, "back", f"{p}.{ext}")
+for d, p in [(d, p) for d in drives for p in progs]:
+    back = os.path.join(stage, "back", f"{d[:1]}{p}.{ext}")
     want = os.path.join(HB, f"{p}.{ext}")
     if not os.path.exists(back):
-        print(f"  FAIL {p}.{ext} did not come back off the disk")
+        print(f"  FAIL {d}{p}.{ext} did not come back off the disk")
         ok = False
     elif open(back, "rb").read() != open(want, "rb").read():
-        print(f"  FAIL {p}.{ext} on the disk differs from cpm/hostbridge/{p}.{ext}")
+        print(f"  FAIL {d}{p}.{ext} on the disk differs from cpm/hostbridge/{p}.{ext}")
         ok = False
     else:
-        print(f"  ok   {p}.{ext} runs off the disk, byte-identical")
+        print(f"  ok   {d}{p}.{ext} runs off the disk, byte-identical")
 if not ok:
     print("---- install ----\n" + out1 + "\n---- verify ----\n" + out2)
     print("the disks were NOT changed. Temporary folder kept:", stage)

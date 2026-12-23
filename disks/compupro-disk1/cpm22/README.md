@@ -9,7 +9,7 @@ Archive; [`disks/README.md`](../../README.md) says where.
 |---|---|
 | Format | 8″, single-sided, double density (MFM), 1024-byte sectors, 625,920 bytes |
 | System | `64K CP/M 2.2LD`, by Digital Research, CompuPro and G & G Engineering |
-| SHA-1 | `021d57b14be05db4c94dbcf62fab0baeab96a646` |
+| SHA-1 | `8263297044540ce6a18ca91c18944318a524f20d` |
 | Source | Imaged from the original 8″ disk of the maintainer's Disk 1. `R.COM` and `W.COM` added. |
 
 ## What is on it
@@ -23,7 +23,7 @@ Archive; [`disks/README.md`](../../README.md) says where.
 - `R.COM` and `W.COM`, the pascal100 host bridge programs, which copy files between your
   computer and the disk.
 
-It has no third-party programs. About 10K is free.
+It has no third-party programs. About 8K is free.
 
 ## Boot it
 

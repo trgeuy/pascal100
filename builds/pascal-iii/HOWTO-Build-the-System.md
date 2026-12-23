@@ -706,7 +706,7 @@ Do not skip step 5. `RUN 0` alone does not start the new disk. See "Stop the mac
 
 4. Stop the machine.
 
-**Result:** The screen shows `CompuPro Systems` and `64K CP/M 2.2K` when the machine starts. `STAT` shows `A: R/W, Space: 536k`.
+**Result:** The screen shows `CompuPro Systems` and `64K CP/M 2.2K` when the machine starts. `STAT` shows `A: R/W, Space: 534k`.
 
 ### Phase 2 End Result
 
@@ -761,7 +761,7 @@ These points apply to Pascal in all the phases:
 
 5. Stop the machine.
 
-**Result:** `PIP` shows `COPYING -` and a list of 11 files. `STAT` shows `Space: 374k`.
+**Result:** `PIP` shows `COPYING -` and a list of 11 files. `STAT` shows `Space: 372k`.
 
 ### Step 3.2: Assemble the sources
 
