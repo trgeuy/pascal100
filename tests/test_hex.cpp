@@ -134,4 +134,12 @@ void test_hex() {
         CHECK(bin.hasFirst && bin.first == 0x0400,
               "a flat binary's first byte is where you put it -- so AT is not special-cased");
     }
+
+    {
+        // Issue #64. The record type is printed in hex: type 0A was "0x10".
+        Image img;
+        std::string err;
+        CHECK(!loadHex(sv(":0000000AF6\n"), img, err), "an unknown record type FAILS");
+        CHECK(err.find("unknown record type 0x0A") != std::string::npos, "and the type is in hex");
+    }
 }
