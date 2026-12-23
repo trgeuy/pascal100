@@ -132,8 +132,11 @@ bool loadHex(std::span<const uint8_t> text, Image& out, std::string& err, uint32
             out.hasStart = true;
             out.start = (uint32_t)((rec[4] << 24) | (rec[5] << 16) | (rec[6] << 8) | rec[7]);
             break;
-        default:
-            return fail("unknown record type 0x" + std::to_string(type));
+        default: {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "unknown record type 0x%02X", (unsigned)type);
+            return fail(buf);
+        }
         }
         if (sawEof) break;
     }
