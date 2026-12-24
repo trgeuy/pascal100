@@ -1,6 +1,8 @@
 #include "boards/compupro-disk3.h"
 
 #include "core/bus.h"
+#include "core/crc32.h"
+#include "core/hex.h"
 #include "core/statefile.h"
 #include "core/value.h"
 #include "host/media.h"
@@ -8,6 +10,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 namespace altair {
@@ -37,6 +41,10 @@ enum Op : uint8_t {
 constexpr int kSpecifyLen = 22;   // p. 18
 constexpr int kMapLen     = 256;  // p. 15
 constexpr uint8_t kVersionNumber = 0x0D;  // not printed in the manual: chosen (header)
+constexpr uint8_t kVersion224C   = 0x10;  // EPROM 224C at 0D14, and measured on a real board
+constexpr size_t   kRomBytes = 0x1000;     // U32
+constexpr uint32_t kCrc224C  = 0xFB48020D;  // the dump of EPROM 224C, all 4096 bytes
+constexpr uint8_t kDrives224C    = 4;     // its GLOBAL drive count after a reset
 constexpr uint8_t kBadFill = 0x4E;        // FORMAT-BAD fills the track with 4Es (p. 16)
 constexpr uint8_t kNewDiskFill = 0xE5;
 
@@ -111,6 +119,10 @@ void CompuProDisk3Board::attention() {
         intChanged();
     }
     if (job_.phase != Phase::Idle) {
+        if (firmware_ == Firmware::C224) {
+            pending_ = true;  // RST 7.5 is an edge latch: the main loop finds it set
+            return;
+        }
         log_.push_back("an attention while a command runs is lost (the host did not wait for "
                        "STATUS)");
         return;
@@ -141,8 +153,16 @@ StepResult CompuProDisk3Board::stepOne(Bus& bus) {
         link_ = (uint32_t)j.iopb[kLink] | (uint32_t)j.iopb[kLink + 1] << 8 |
                 (uint32_t)j.iopb[kLink + 2] << 16;
         if (j.phase == Phase::FetchLink) {
-            // Only the LINK is kept; nothing runs, no status (p. 11).
+            // D: only the LINK is kept; nothing runs, no status (p. 11). 224C goes on and runs
+            // the IOPB at the LINK (its cold start at 0E9C: FETCHIOPB, DOCMD).
             firstAttn_ = false;
+            if (firmware_ == Firmware::C224) {
+                const uint32_t first = link_;
+                j        = Job{};
+                j.phase  = Phase::Fetch;
+                j.iopbAt = first;
+                break;
+            }
             j.phase    = Phase::Idle;
             holdChanged();
             break;
@@ -190,6 +210,14 @@ StepResult CompuProDisk3Board::stepOne(Bus& bus) {
             j          = Job{};
             j.phase    = Phase::Fetch;
             j.iopbAt   = next;
+            break;
+        }
+        if (pending_) {  // 224C: the latched attention, which also clears the interrupt
+            const uint32_t next = link_;
+            pending_ = false;
+            j        = Job{};
+            j.phase  = Phase::Fetch;
+            j.iopbAt = next;
             break;
         }
         j.phase = Phase::Idle;
@@ -250,14 +278,20 @@ void CompuProDisk3Board::execute() {
     Job&          j  = job_;
     const uint8_t op = j.iopb[kCmd] & 0x3F;
     uint8_t       st = kStDone;
+    const bool    c224 = firmware_ == Firmware::C224;
+    if (c224 && j.iopb[kDrv] >= drives_) {  // checked before every command (06F5)
+        finish(kStRange);
+        return;
+    }
     switch (op) {
     case kNoop:
         finish(kStDone);
         return;
 
     case kVersion:
-        j.iopb[kArg1] = kVersionNumber;
-        if (!warnedVersion_) {
+        j.iopb[kArg1] = c224 ? kVersion224C : kVersionNumber;
+        if (c224) j.iopb[kArg1 + 1] = 0;
+        if (!c224 && !warnedVersion_) {
             log_.push_back("VERSION: the firmware number is not in the manual; answering " +
                            hex2(kVersionNumber));
             warnedVersion_ = true;
@@ -295,6 +329,15 @@ void CompuProDisk3Board::execute() {
         Drive* d = driveFor(st, true);
         if (!d) break;
         const int cyl = word(kArg1);
+        if (c224 && cyl >= d->spec.cylinders) {
+            // 07BF: the range check comes before the first step pulse. The heads stay, and a
+            // host that does not look at STATUS formats the same cylinder again and again.
+            st = kStRange;
+            log_.push_back("drive " + std::to_string(j.iopb[kDrv]) + ": SEEK to cylinder " +
+                           std::to_string(cyl) + ", past the last of the SPECIFY (" +
+                           std::to_string(d->spec.cylinders - 1) + "): STATUS 01, no step");
+            break;
+        }
         if (cyl >= d->cylinders) {
             // Not in the manual. The drive has no such cylinder: the header is never found.
             st = kStTimeOut;
@@ -314,7 +357,9 @@ void CompuProDisk3Board::execute() {
         // The manual names four "physical address bytes" and gives FORMAT's header as
         // (cylinder, cylinder, head, sector). Which cylinder byte is first is not printed:
         // high first is chosen here. Head 0, sector 0 (the board reads "any header").
+        // For 224C low first: DISK3.COM v2.6 reads the two bytes back as a low-first word.
         j.buf   = {(uint8_t)(d->pos >> 8), (uint8_t)d->pos, 0, 0};
+        if (c224) std::swap(j.buf[0], j.buf[1]);
         j.addr  = data();
         j.idx   = 0;
         j.then  = Then::None;
@@ -352,10 +397,8 @@ void CompuProDisk3Board::execute() {
             track = (int)(abs / (uint32_t)std::max(1, d->spec.sectors));
         }
         int cyl = 0, head = 0;
-        if (!locate(*d, track, 0, cyl, head)) {
-            st = kStTimeOut;
-            break;
-        }
+        st = locate(*d, track, 0, cyl, head);
+        if (st != kStDone) break;
         std::vector<uint8_t> fill((size_t)d->sectorSize, kBadFill);
         for (int s = 0; s < d->sectors; ++s) {
             size_t n = fill.size();
@@ -469,10 +512,32 @@ void CompuProDisk3Board::applyFormat() {
 // V1.1PD BIOS says "22 tracks reserved by controller". So the data starts at RES-TRACKS + 1.
 // With RES-TRACKS = 0 (a drive being formatted, p. 17) it starts at 0: the formatter writes
 // absolute sectors 0 and 1 there.
-bool CompuProDisk3Board::locate(Drive& d, int track, int sector, int& cyl, int& head) const {
+//
+// 224C (092F, 0A5D, 09A5): physical track = logical track + RES-TRACKS, then divided by the
+// SPECIFY's heads. A cylinder or sector past the SPECIFY is STATUS 01. The EPROM looks in the map
+// only when the track has no header, for its PHYSICAL number. An image cannot hold a track
+// without headers, so a track that the map names is taken as one.
+uint8_t CompuProDisk3Board::locate(const Drive& d, int track, int sector, int& cyl,
+                                   int& head) const {
+    if (firmware_ == Firmware::C224) {
+        if (sector < 0 || sector >= d.spec.sectors) return kStRange;
+        int phys = track + d.spec.reserved;
+        if (phys / d.spec.heads >= d.spec.cylinders) return kStRange;
+        for (size_t i = 0; phys != 0 && i < d.map.size() && d.map[i] != 0xFFFF; ++i) {
+            if (d.map[i] == phys) {
+                phys = 1 + (int)i;
+                break;
+            }
+        }
+        cyl  = phys / d.spec.heads;
+        head = phys % d.spec.heads;
+        const bool there = d.spec.sectors == d.sectors && d.spec.sectorSize == d.sectorSize &&
+                           cyl < d.cylinders && head < d.heads;
+        return there ? kStDone : kStTimeOut;
+    }
     if (sector < 0 || sector >= d.spec.sectors || d.spec.sectors != d.sectors ||
         d.spec.sectorSize != d.sectorSize || d.spec.heads != d.heads)
-        return false;
+        return kStTimeOut;
     int phys = track + (d.spec.reserved ? d.spec.reserved + 1 : 0);
     if (track != 0) {
         for (size_t i = 0; i < d.map.size(); ++i) {
@@ -485,7 +550,7 @@ bool CompuProDisk3Board::locate(Drive& d, int track, int sector, int& cyl, int& 
     }
     cyl  = phys / d.heads;
     head = phys % d.heads;
-    return cyl < d.cylinders;
+    return cyl < d.cylinders ? kStDone : kStTimeOut;
 }
 
 // ---------------------------------------------------------------------------
@@ -575,7 +640,15 @@ void CompuProDisk3Board::nextRw() {
     }
 
     int cyl = 0, head = 0;
-    if (!locate(d, j.track, j.sector, cyl, head)) {
+    const uint8_t where = locate(d, j.track, j.sector, cyl, head);
+    if (where == kStRange) {
+        log_.push_back("drive " + std::to_string(dn) + ": logical track " +
+                       std::to_string(j.track) + " sector " + std::to_string(j.sector) +
+                       " is past the SPECIFY: STATUS 01");
+        finish(kStRange);  // the EPROM writes the STATUS only
+        return;
+    }
+    if (where != kStDone) {
         log_.push_back("drive " + std::to_string(dn) + ": no header for logical track " +
                        std::to_string(j.track) + " sector " + std::to_string(j.sector) +
                        ": TIME OUT");
@@ -636,16 +709,73 @@ void CompuProDisk3Board::reset(Reset r) {
 
 void CompuProDisk3Board::firmwareDefaults() {
     firstAttn_ = true;
+    pending_   = false;
     link_      = kDefIopb;
     mode_      = 0xFF;  // "absolute sector mode after a reset" (p. 18)
     retries_ = drives_ = 0;
+    const bool c224 = firmware_ == Firmware::C224;
+    if (c224) drives_ = kDrives224C;
     for (Drive& d : drive_) {
-        d.spec = Spec{d.sectorSize, d.sectors, d.heads, d.cylinders, 0};
-        d.map.fill(0);
+        d.spec = defaultSpec(d);
+        d.map.fill(c224 ? 0xFFFF : 0);
     }
 }
 
+// 224C copies the table at 0521 to all four drives: an ST-506 with 9 x 1024. For D the manual
+// gives no numbers, so it is the drive's own shape.
+CompuProDisk3Board::Spec CompuProDisk3Board::defaultSpec(const Drive& d) const {
+    if (firmware_ == Firmware::C224) return Spec{1024, 9, 4, 153, 0};
+    return Spec{d.sectorSize, d.sectors, d.heads, d.cylinders, 0};
+}
+
 void CompuProDisk3Board::power() { reset(Reset::PowerOn); }
+
+// ---------------------------------------------------------------------------
+// The EPROM. The dump is identified, not run (see the header).
+// ---------------------------------------------------------------------------
+bool CompuProDisk3Board::loadRom(const std::string& spec, Firmware& f, std::string& err) const {
+    std::ifstream in(resolvePath(spec), std::ios::binary);
+    if (!in) {
+        err = "cannot open '" + spec + "'" + pathNote(spec);
+        return false;
+    }
+    std::vector<uint8_t> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    Image img;
+    if (looksLikeHex(raw)) {
+        if (!loadHex(raw, img, err)) { err = spec + ": " + err; return false; }
+    } else if (looksLikeSrec(raw)) {
+        if (!loadSrec(raw, img, err)) { err = spec + ": " + err; return false; }
+    } else {
+        loadBin(raw, 0, img);
+    }
+    if (img.empty()) {
+        err = spec + ": no bytes";
+        return false;
+    }
+    if (img.bytes.rbegin()->first >= kRomBytes) {
+        err = spec + ": runs past 0FFF. The Disk 3's EPROM is 4 KB.";
+        return false;
+    }
+    std::vector<uint8_t> rom(kRomBytes, 0xFF);
+    for (const auto& [a, b] : img.bytes) rom[a] = b;
+    const uint32_t crc = crc32(rom);
+    if (crc != kCrc224C) {
+        char is[16], want[16];
+        std::snprintf(is, sizeof is, "%08X", (unsigned)crc);
+        std::snprintf(want, sizeof want, "%08X", (unsigned)kCrc224C);
+        err = spec + ": an EPROM that the Disk 3 model does not know (CRC32 " + is +
+              "). It knows 224C (" + want + ")";
+        return false;
+    }
+    f = Firmware::C224;
+    return true;
+}
+
+void CompuProDisk3Board::useFirmware(Firmware f) {
+    if (f == firmware_) return;
+    firmware_ = f;
+    reset(Reset::Bus);
+}
 
 // ---------------------------------------------------------------------------
 // Properties: the switches and jumpers.
@@ -702,6 +832,24 @@ std::vector<Property> CompuProDisk3Board::properties() {
         x.get   = [this] { return Value::ofInt(resetBit_); };
         x.set   = [this](const Value& v, std::string&) {
             resetBit_ = (int)v.i();
+            return true;
+        };
+        p.push_back(std::move(x));
+    }
+    {
+        Property x;
+        x.name = "rom";
+        x.help = "A dump of the board's firmware EPROM (U32, 4 KB): Intel HEX, S-records or binary. "
+                 "The board knows EPROM 224C and then behaves as it does. Any other dump is "
+                 "refused. Empty (default): the D revision of the 1985 manual. A change resets "
+                 "the board's 8085";
+        x.kind = Kind::Str;
+        x.get  = [this] { return Value::ofStr(romSpec_); };
+        x.set  = [this](const Value& v, std::string& err) {
+            Firmware f = Firmware::D;
+            if (!v.s().empty() && !loadRom(v.s(), f, err)) return false;
+            romSpec_ = v.s();
+            useFirmware(f);
             return true;
         };
         p.push_back(std::move(x));
@@ -854,7 +1002,7 @@ bool CompuProDisk3Board::mountWith(const std::string& unit, const std::string& p
         else if (k == "sector_size") d.sectorSize = std::stoi(v);
     }
     if (mount(unit, path, ro, err)) {
-        if (!busy()) d.spec = Spec{d.sectorSize, d.sectors, d.heads, d.cylinders, 0};
+        if (!busy()) d.spec = defaultSpec(d);
         return true;
     }
     d.cylinders  = oc;
@@ -938,7 +1086,7 @@ bool CompuProDisk3Board::addSubUnit(const std::string& table, const KeyValues& k
             else if (k == "sectors") d.sectors = std::stoi(v);
             else if (k == "sector_size") d.sectorSize = std::stoi(v);
         }
-        d.spec = Spec{d.sectorSize, d.sectors, d.heads, d.cylinders, 0};
+        d.spec = defaultSpec(d);
         return true;
     }
     // `create`: an empty file at the place mount() opens, never over a file that is there.
@@ -1022,6 +1170,7 @@ void CompuProDisk3Board::serialize(StateWriter& w) const {
         }
         w.blob(map);
     }
+    w.boolean(pending_);
 }
 
 void CompuProDisk3Board::deserialize(StateReader& r) {
@@ -1067,6 +1216,7 @@ void CompuProDisk3Board::deserialize(StateReader& r) {
         for (size_t i = 0; i + 1 < map.size() && i / 2 < d.map.size(); i += 2)
             d.map[i / 2] = (uint16_t)(map[i] | map[i + 1] << 8);
     }
+    pending_ = r.boolean();
     intChanged();
     holdChanged();
 }

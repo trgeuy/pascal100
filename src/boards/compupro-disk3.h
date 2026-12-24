@@ -42,6 +42,18 @@
 // not found. FORMAT writes the track's sectors with the fill byte; the header image must be
 // the drive's own cylinder, head and sectors 0..n-1 in any order (the skew).
 //
+// THE FIRMWARE (`rom`). With no `rom` the board follows the D revision of the manual, as above.
+// `rom` names a dump of the EPROM (U32, 4 KB). The board knows EPROM 224C by its CRC32 and then
+// follows it, from a disassembly of the dump and tests on a real board; it refuses any other:
+//   - The first attention after a reset also RUNS the IOPB its LINK names.
+//   - An attention while a command runs is kept (the 8085's RST 7.5 latch) and served next.
+//   - VERSION is 10h. The default drive is an ST-506: 153 cylinders x 4 heads x 9 x 1024.
+//   - A cylinder past the SPECIFY's last one is STATUS 01, and the heads do not move.
+//   - The data starts at RES-TRACKS, not RES-TRACKS + 1. SET-MAP entries name physical tracks.
+//   - GLOBAL's drive count is checked. READ-HEADER gives the cylinder low byte first (from what
+//     DISK3.COM v2.6 expects of it, not from the EPROM).
+// The model does not run the EPROM's code: the transfer code needs the board's PALs, not dumped.
+//
 // NOT IN THE MANUAL, CHOSEN HERE:
 //   - After a reset the firmware "defaults to ST506 parameters and absolute sector mode"
 //     (p. 18) without saying what they are. Here they are the drive's own shape, no reserved
@@ -109,6 +121,11 @@ public:
 
     static constexpr int kDrives = 4;
 
+    // Which EPROM the board behaves as. `rom` sets it from a dump; the tests, which have no
+    // dump, set it here. A change resets the 8085.
+    enum class Firmware : uint8_t { D, C224 };
+    void useFirmware(Firmware f);
+
 protected:
     bool addSubUnit(const std::string& table, const KeyValues& kv, std::string& err) override;
 
@@ -158,13 +175,16 @@ private:
     void attention();
     // The firmware's defaults after its 8085 restarts (RESET* or the J10 bit): the first
     // attention again, absolute sector mode, the drive's own shape, no map (p. 17-18).
+    bool loadRom(const std::string& spec, Firmware& f, std::string& err) const;
     void firmwareDefaults();
+    Spec defaultSpec(const Drive& d) const;  // a drive's SPECIFY table before any SPECIFY
     StepResult stepOne(Bus& bus);
     void execute();
     void finish(uint8_t status);
     void startRw();
     void nextRw();
-    bool locate(Drive& d, int track, int sector, int& cyl, int& head) const;
+    // STATUS FF and the place, or the STATUS of a place that is not there.
+    uint8_t locate(const Drive& d, int track, int sector, int& cyl, int& head) const;
     void applySpecify();
     void applyFormat();
     Drive* driveFor(uint8_t& status, bool needDisk);
@@ -186,11 +206,14 @@ private:
     int       priority_ = 9;     // J11 P0-P3
     int       resetBit_ = 0;     // J10
     IrqJumper irq_      = IrqJumper::None;
+    std::string romSpec_;                 // `rom` as written; "" = no dump, the manual's firmware
+    Firmware    firmware_ = Firmware::D;  // what that EPROM is
 
     // ---- runtime (snapshot) ----
     bool     held_      = false;  // the 8085 held in reset
     bool     firstAttn_ = true;   // the next attention only fetches the LINK at 50h
     bool     intOut_    = false;  // the completion interrupt
+    bool     pending_   = false;  // 224C: an attention came while a command ran
     uint32_t link_      = 0x50;
     uint8_t  mode_      = 0xFF;   // GLOBAL mode: FF = absolute sectors, 0 = sector + track
     uint8_t  retries_   = 0, drives_ = 0;

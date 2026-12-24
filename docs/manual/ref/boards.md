@@ -376,6 +376,7 @@ CompuPro Disk 3 (board 194): an ST506 Winchester controller with its own 8085, u
 | `port` | int | `0x90` | `0x0` .. `0xFE` | Attention port (S1-1..7 = A7..A1): a write-only pair, BASE and BASE+1. Default 90, CompuPro's |
 | `dma_priority` | int | `9` | `0` .. `15` | DMA priority (J11 P0-P3): the TMA bus-arbitration priority, 0-15; the higher one gets the bus first. Default 9, the manual's. Two bus masters must not share a priority |
 | `reset_bit` | int | `0` | `0` .. `7` | The data bit that resets this board (J10), 0-7. Default 0: CompuPro's BIOS writes 01 to reset the first board, the manual FF for all |
+| `rom` | string |  | text | A dump of the board's firmware EPROM (U32, 4 KB): Intel HEX, S-records or binary. The board knows EPROM 224C and then behaves as it does. Any other dump is refused. Empty (default): the D revision of the 1985 manual. A change resets the board's 8085 |
 | `interrupt` | enum | `none` | `none` \| `int` \| `vi0` \| `vi1` \| `vi2` \| `vi3` \| `vi4` \| `vi5` \| `vi6` \| `vi7` | Where the completion interrupt goes (J9): vi0-vi7, int, or none (default). The manual says vi1 in a CompuPro multi-user system *(interrupt strap)* |
 
 

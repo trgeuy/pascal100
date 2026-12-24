@@ -56,7 +56,45 @@ FORMAT-BAD. Bit 6 chains to the next IOPB. Bit 7 asks for the interrupt.
   reserved tracks, unless the SET-MAP map sends it to a reserved track.
 - **Time.** HOME, SEEK and the data take no emulated time.
 
+## The firmware revisions
+
+The `rom` key names a dump of the board's EPROM (U32, 4 KB: Intel HEX, S-records or binary):
+
+```toml
+[[board]]
+type = "disk3"
+id   = "hd0"
+rom  = "D3_224C.HEX"
+```
+
+The board knows EPROM 224C by its CRC32 (`FB48020D`) and refuses any other dump. The dump is not
+part of pascal100. Without `rom`, the board follows the D revision of the manual.
+
+| | No `rom` (D revision) | `rom` = 224C |
+|---|---|---|
+| Source | The May 1985 manual | A disassembly of EPROM 224C, and tests on a real board (2026-12-14) |
+| First attention after a reset | Fetches the LINK only | Also runs the IOPB at the LINK |
+| Attention while a command runs | Lost | Runs next (the 8085's RST 7.5 latch) |
+| VERSION | 0D (chosen) | 10 |
+| Drive table after a reset | The image's shape (chosen) | ST-506: 153 cylinders, 4 heads, 9 x 1024 |
+| Cylinder past the end | STATUS 03 | Past the SPECIFY: STATUS 01, and the heads do not move |
+| Start of the data | RES-TRACKS + 1 (inferred) | RES-TRACKS |
+| SET-MAP entries | Logical tracks | Physical tracks |
+| DRIVE at or above GLOBAL's drive count | Not checked | STATUS 01 |
+| READ-HEADER cylinder bytes | High, low (chosen) | Low, high (from `DISK3.COM` v2.6, not from the EPROM) |
+
+The model does not run the EPROM's code. The transfer code depends on the board's PALs, and there
+are no dumps of them. These 224C details are not modelled:
+
+- STATUS 0A (seek complete did not come): a drive here always completes its seek.
+- STATUS 06 (bus overrun) and the DMA speed: a byte always moves in time.
+- After RESET\* on the bus, the EPROM can run an IOPB before the first attention. The model waits
+  for the attention.
+- The first DRIVE byte after a reset as the base drive, for more than one board on the port.
+
 ## Limitations
+
+The points below are about the board without `rom`, unless they say more.
 
 - **The data offset is RES-TRACKS + 1. This is an inference.** The manual says RES-TRACKS
   counts the label track. But its Q540 example, `DISK3.CMD` (RES-TRACKS = 21) and the BIOS
