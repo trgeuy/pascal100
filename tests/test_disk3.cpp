@@ -14,6 +14,8 @@
 #include "test.h"
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -403,5 +405,99 @@ void test_disk3() {
         CHECK(r.ok() && k2.hd->cylinder(0) == 3 && k2.hd->link() == IOPB, "the heads and the LINK come back");
         CHECK(k2.rw(true, 0, 1, 0, 1) == 0xFF && k2.sectorAt(BUF, 3, 1),
               "...with GLOBAL mode 0 and the SPECIFY: logical track 0 is physical track 3");
+    }
+
+    // EPROM 224C (Pascal-100 owner's board). The numbers are from its disassembly, and the first
+    // IOPB, VERSION, the default table and SEEK's STATUS 01 were also seen on the real board.
+    SECTION("disk3: EPROM 224C, the start after a reset");
+    {
+        withDisk(kBytes);
+        Rig k;
+        std::string err;
+        CHECK(!setProperty(*k.hd, "rom", "/no/such/disk3.hex", err), "a missing dump is refused");
+        const std::string other = (std::filesystem::temp_directory_path() / "disk3-other-eprom.bin").string();
+        std::ofstream(other, std::ios::binary) << std::string(4096, '\0');
+        CHECK(!setProperty(*k.hd, "rom", other, err) && err.find("does not know") != std::string::npos,
+              "a dump that is not 224C is refused by its CRC32");
+        std::filesystem::remove(other);
+        k.hd->useFirmware(CompuProDisk3Board::Firmware::C224);
+        k.hd->mountWith("drive0", "hd.dsk", false, kShape, err);
+        k.poke(IOPB + CMD, NOOP);
+        k.poke(IOPB + STAT, 0);
+        k.resetAndWarmUp();
+        CHECK(k.mem(IOPB + STAT) == 0xFF && !k.hd->busy(), "the first attention runs the IOPB at the LINK");
+        CHECK(k.command(VERSION, 0) == 0xFF && k.mem(IOPB + ARG1) == 0x10 && !k.hasLog("not in the manual"),
+              "VERSION answers 10");
+        CHECK(k.command(NOOP, 4) == 1, "drive 4 of 4: STATUS 01, for any command");
+        k.command(GLOBAL, 0, {0x00, 8, 1});
+        CHECK(k.command(HOME, 1) == 1, "GLOBAL's drive count is 1: drive 1 is STATUS 01");
+        // Two attentions in a row (CP/M 2.2Q's D3INIT): the second is served after the first.
+        k.poke(IOPB + CMD, HOME);
+        k.poke(IOPB + DRV, 0);
+        k.link(IOPB, IOPB2);
+        k.link(IOPB2, IOPB);
+        k.command(NOOP, 0, {}, 0, IOPB);  // the LINK is now IOPB2
+        k.poke(IOPB2 + CMD, NOOP);
+        k.poke(IOPB2 + DRV, 0);
+        k.poke(IOPB2 + STAT, 0);
+        k.poke(IOPB + STAT, 0);
+        k.runCode({0x3E, 0x00, 0xD3, PORT, 0xD3, PORT, 0x00, 0x00, 0x00, 0x00, 0x76});
+        for (int i = 0; i < 4 && k.hd->busy(); ++i) k.runCode({0x00, 0x00, 0x00, 0x76});
+        CHECK(k.mem(IOPB2 + STAT) == 0xFF, "OUT 00, OUT 00: the first ran");
+        CHECK(!k.hasLog("is lost"), "...and the second was not lost");
+    }
+
+    SECTION("disk3: EPROM 224C, the default ST-506 table");
+    {
+        withDisk(512ull * 8 * 9 * 1024);
+        Rig k;
+        std::string err;
+        k.hd->useFirmware(CompuProDisk3Board::Firmware::C224);
+        k.hd->mount("drive0", "q540.dsk", false, err);
+        k.resetAndWarmUp();
+        CHECK(k.command(SEEK, 0, {152, 0}) == 0xFF && k.hd->cylinder(0) == 152, "SEEK 152: the last of 153");
+        CHECK(k.command(SEEK, 0, {153, 0}) == 1 && k.hd->cylinder(0) == 152,
+              "SEEK 153 without a SPECIFY: STATUS 01, and the heads stay on 152");
+        CHECK(k.command(RW, 0, {1, 45, 0, 0, 0, 1, 0}, BUF) == 0xFF && k.sectorAt(BUF, 9, 0),
+              "absolute sector 45 = track 5 = cylinder 1 head 1 by the 4-head table (image track 9)");
+        for (int i = 0; i < 22; ++i) k.poke((uint16_t)(PARM + i), 0);
+        k.pokeWord(PARM + 4, 1024);
+        k.pokeWord(PARM + 6, 9);
+        k.pokeWord(PARM + 8, 8);
+        k.pokeWord(PARM + 10, 512);
+        CHECK(k.command(SPECIFY, 0, {}, PARM) == 0xFF && k.command(SEEK, 0, {0xF4, 1}) == 0xFF &&
+                  k.hd->cylinder(0) == 500, "SPECIFY 512 x 8, then SEEK 500 works");
+        k.command(SEEK, 0, {2, 1});
+        CHECK(k.command(7, 0, {}, BUF) == 0xFF && k.mem(BUF) == 2 && k.mem(BUF + 1) == 1,
+              "READ-HEADER on cylinder 258: 02 01, low byte first");
+        k.resetAndWarmUp();
+        CHECK(k.command(SEEK, 0, {0xF4, 1}) == 1, "the reset bit brings the ST-506 table back");
+    }
+
+    SECTION("disk3: EPROM 224C, reserved tracks and the map");
+    {
+        withDisk(kBytes);
+        Rig k;
+        std::string err;
+        k.hd->useFirmware(CompuProDisk3Board::Firmware::C224);
+        k.ready();
+        k.specifyBlock(PARM, 3);
+        CHECK(k.command(SPECIFY, 0, {}, PARM) == 0xFF && k.rw(true, 0, 0, 0, 1) == 0xFF && k.sectorAt(BUF, 3, 0),
+              "RES-TRACKS 3: logical track 0 is physical track 3");
+        CHECK(k.rw(true, 0, 0, 5, 1) == 1, "logical track 5 is physical 8, past the drive: STATUS 01");
+        CHECK(k.rw(true, 0, 9, 0, 1) == 1, "sector 9 of 0-8: STATUS 01");
+        for (int i = 0; i < 256; ++i) k.poke((uint16_t)(PARM + 0x100 + i), 0xFF);
+        k.pokeWord(PARM + 0x100, 0);
+        k.pokeWord(PARM + 0x100 + 2, 5);  // entry 1: physical track 5 -> physical track 2
+        CHECK(k.command(SETMAP, 0, {}, PARM + 0x100) == 0xFF && k.rw(true, 0, 4, 2, 1) == 0xFF &&
+                  k.sectorAt(BUF, 2, 4), "SET-MAP names physical tracks: logical 2 = 5 is at 2");
+        StateWriter w;
+        k.hd->serialize(w);
+        Rig k2;
+        k2.hd->useFirmware(CompuProDisk3Board::Firmware::C224);
+        k2.hd->mountWith("drive0", "hd.dsk", false, kShape, err);
+        StateReader r(w.data());
+        k2.hd->deserialize(r);
+        CHECK(r.ok() && k2.rw(true, 0, 4, 2, 1) == 0xFF && k2.sectorAt(BUF, 2, 4), "SNAPSHOT / RESTORE keeps it");
     }
 }
